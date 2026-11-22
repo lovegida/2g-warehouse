@@ -441,7 +441,11 @@ return function render(_ctx, _cache) {
         _createElementVNode("a", {
           href: "#feedback",
           class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'feedback' ? 'bg-pink shadow-cute' : 'bg-white hover:bg-pink/50'])
-        }, " 夥伴測試意見回饋表 ", 2)
+        }, " 夥伴測試意見回饋表 ", 2),
+        _createElementVNode("a", {
+          href: "#survey",
+          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'survey' ? 'bg-blue shadow-cute' : 'bg-white hover:bg-blue/50'])
+        }, " 郵寄／包貨問卷 ", 2)
       ])])]),
       _withDirectives(_createElementVNode("button", {
         onClick: $event => (openModal('checkout')),
@@ -451,6 +455,7 @@ return function render(_ctx, _cache) {
         : _createCommentVNode("", true)], 8, _hoisted_9), [[_vShow, activeTab === 'current' || activeTab === 'discontinued']]),
       _createElementVNode("main", _hoisted_11, [
         _Vue.createVNode(FeedbackSection),
+        _Vue.createVNode(SurveySection),
         _withDirectives(_createElementVNode("div", null, [_Vue.createVNode(ShelfBulletin), _Vue.createVNode(QuotaSection), _createElementVNode("div", _hoisted_12, [_createElementVNode("h2", _hoisted_13, [_cache[1] || (_cache[1] = _createElementVNode("span", { class: "bg-yellow w-4 h-8 rounded-full border-2 border-ink inline-block" }, null, -1)), _createTextVNode(" 已上架周邊 (" + _toDisplayString(mainItems.length) + ") ", 1)]), _createElementVNode("div", _hoisted_14, [(_openBlock(true), _createElementBlock(_Fragment, null, _renderList(mainItems, (item) => {
           return (_openBlock(), _createElementBlock("div", {
             key: item.id,
@@ -968,6 +973,7 @@ const quotas = ref([]); // 依申請配額領取的配額名單（已領、剩�
 const feedbacks = ref([]); // 夥伴測試意見回饋，新的在前
 const notices = ref([]); // 試算表「公告」工作表：布告欄和周邊相關記事的文字
 const options = ref({ partners: [], counties: [], partnerCounties: {}, otherCounties: [] }); // 試算表「選單」工作表：購物車的夥伴代號和縣市下拉選單
+const links = ref({}); // Code.gs 提供的連結（例如問卷裡的行政工讀生郵寄/包貨工作表），不寫在 GitHub 的網頁裡
 const sync = reactive({ status: 'loading', error: '', saving: false, lastSync: '', adminConfigured: true });
 const admin = reactive({ password: readSession('adminPassword'), name: readSession('adminName') });
 
@@ -1074,6 +1080,7 @@ function applyState(state) {
     feedbacks.value = [...(state.feedbacks || [])].reverse();
     notices.value = state.notices || [];
     options.value = Object.assign({ partners: [], counties: [], partnerCounties: {}, otherCounties: [] }, state.options || {});
+    links.value = state.links || {};
 
     const d = new Date();
     sync.adminConfigured = state.adminConfigured;
@@ -1320,6 +1327,7 @@ const TABS = [
     { key: 'logs', label: '出入庫紀錄', color: 'bg-green' },
     { key: 'notes', label: '周邊相關記事', color: 'bg-yellow' },
     { key: 'feedback', label: '夥伴測試意見回饋表', color: 'bg-pink' },
+    { key: 'survey', label: '郵寄／包貨問卷', color: 'bg-blue' },
 ];
 
 // 每個分頁有自己的網址（例如 #logs）：分頁按鈕是連結，可以右鍵在新分頁開啟，也可以用瀏覽器的上一頁回到上一個分頁
@@ -1426,6 +1434,144 @@ const FeedbackSection = markRaw({
                             h('div', { class: 'text-sm text-gray-500 mt-1' }, f.person + '｜' + f.date)
                         ])))
                 ])
+            ]);
+        };
+    }
+});
+
+/* ───────── 郵寄／包貨問卷：了解夥伴請工讀生包貨、郵寄的情況；填答存在試算表「郵寄包貨問卷」，不公開 ───────── */
+
+// 選項要跟 Code.gs 的 SURVEY_* 一樣
+const SURVEY_COUNTS = [0, 1, 2, 3];
+const SURVEY_RECIPIENTS = ['1 個', '2～5 個', '6～10 個', '10 個以上', '沒有寄過'];
+const SURVEY_REASONS = ['時間來不及', '自己處理比較快', '怕拿錯或包錯', '不知道可以請工讀生', '數量很少', '其他'];
+const SURVEY_WILL_USE = ['會', '看情況', '不會'];
+const STAFF_SHEET_NAME = '『行政工讀生郵寄/包貨工作表』';
+const STAFF_SHEET_LOGIN_HINT = '※ 工作表請登入 2G 的帳號才能查看';
+
+const SurveySection = markRaw({
+    setup() {
+        const blank = () => ({
+            person: '', packOnly: null, mailOnly: null, both: null, recipients: '', reasons: [], otherReason: '',
+            mailSheet: '', packSheet: '', willUse: ''
+        });
+        const form = reactive(blank());
+        const status = reactive({ error: '', done: false });
+        const total = () => [form.packOnly, form.mailOnly, form.both].reduce((sum, n) => sum + (n || 0), 0);
+        // 近三次都有請工讀生的話，第 6 題（自己處理的原因）可以不填
+        const reasonOptional = () => form.packOnly !== null && form.mailOnly !== null && form.both !== null && total() >= 3;
+
+        const set = (key, value) => { form[key] = value; status.error = ''; };
+        const toggleReason = reason => {
+            const i = form.reasons.indexOf(reason);
+            if (i === -1) form.reasons.push(reason);
+            else form.reasons.splice(i, 1);
+            status.error = '';
+        };
+
+        const check = () => {
+            if (!form.person) return '請選擇第 1 題「夥伴名稱」';
+            if (form.packOnly === null) return '請回答第 2 題';
+            if (form.mailOnly === null) return '請回答第 3 題';
+            if (form.both === null) return '請回答第 4 題';
+            if (total() > 3) return '第 2～4 題加起來不能超過 3 次（只算近三次領取）';
+            if (!form.recipients) return '請回答第 5 題';
+            if (!form.reasons.length && !reasonOptional()) return '請回答第 6 題';
+            if (form.reasons.includes('其他') && !form.otherReason.trim()) return '請填寫第 6 題「其他」的原因';
+            if (!form.willUse) return '請回答第 9 題';
+            return '';
+        };
+
+        const submit = async () => {
+            if (sync.saving) return;
+            status.error = check();
+            if (status.error) return;
+            try {
+                await save('survey', {
+                    person: form.person, packOnly: form.packOnly, mailOnly: form.mailOnly, both: form.both,
+                    recipients: form.recipients, reasons: [...form.reasons], otherReason: form.otherReason.trim(),
+                    mailSheet: form.mailSheet.trim(), packSheet: form.packSheet.trim(), willUse: form.willUse
+                });
+                Object.assign(form, blank());
+                status.done = true;
+                window.scrollTo(0, 0);
+            } catch (e) {
+                status.error = e.message;
+            }
+        };
+
+        // 選項做成可以點的小卡片：單選（radio）或複選（checkbox）
+        const pill = (selected, label, onPick, type = 'radio', name = '') => h('label', {
+            class: 'inline-flex items-center gap-2 border-2 border-ink rounded-xl px-3 py-2 font-bold cursor-pointer btn-cute ' + (selected ? 'bg-yellow' : 'bg-white')
+        }, [
+            h('input', { type, name, class: 'w-4 h-4 accent-ink', checked: selected, onChange: onPick }),
+            label
+        ]);
+        const radios = (key, choices, labelOf = c => c) => h('div', { class: 'flex flex-wrap gap-2' },
+            choices.map(c => pill(form[key] === c, labelOf(c), () => set(key, c), 'radio', 'survey-' + key)));
+        const question = (no, title, body, { required = true, hint = '' } = {}) => h('div', { class: 'bg-white border-3 border-ink rounded-3xl p-5 shadow-cute' }, [
+            h('div', { class: 'font-bold text-lg mb-1 flex gap-2' }, [
+                h('span', { class: 'shrink-0' }, no + '.'),
+                h('span', null, [title, required ? h('span', { class: 'text-red-500' }, ' *') : null])
+            ]),
+            hint ? h('p', { class: 'text-sm font-bold text-gray-500 mb-2' }, hint) : null,
+            h('div', { class: 'mt-3' }, body)
+        ]);
+        const sheetLink = url => (url
+            ? h('a', { href: url, target: '_blank', rel: 'noopener', class: 'underline decoration-pink decoration-2 underline-offset-4 hover:text-pink' }, STAFF_SHEET_NAME)
+            : STAFF_SHEET_NAME);
+        const times = n => n + ' 次';
+
+        return () => {
+            if (activeTab.value !== 'survey') return null;
+            return h('div', { class: 'max-w-3xl mx-auto' }, [
+                h('h2', { class: 'text-3xl font-bold mb-6 flex items-center gap-3' }, [
+                    h('span', { class: 'bg-blue w-4 h-8 rounded-full border-2 border-ink inline-block shrink-0' }),
+                    '郵寄／包貨問卷'
+                ]),
+                h('div', { class: 'bg-white border-3 border-ink rounded-3xl p-6 shadow-cute mb-6 font-bold text-gray-600' }, [
+                    h('p', null, ['想了解大家請工讀生包貨、郵寄的情況，以及目前', sheetLink(links.value.staffMailSheet), '哪裡不好用，作為之後改善的參考。']),
+                    h('p', { class: 'mt-2 text-sm text-gray-500' }, '大約 2 分鐘就能填完，標 * 的題目必填。')
+                ]),
+                status.done
+                    ? h('div', { class: 'bg-green/30 border-3 border-ink rounded-3xl p-6 shadow-cute text-center' }, [
+                        h('div', { class: 'text-4xl mb-2' }, '🙏'),
+                        h('p', { class: 'text-xl font-bold mb-4' }, '已送出，謝謝你的填寫！'),
+                        h('button', { type: 'button', class: btnCls + ' bg-white', onClick: () => { status.done = false; } }, '再填一份')
+                    ])
+                    : h('div', { class: 'space-y-4' }, [
+                        question(1, '夥伴名稱', h('select', { class: inputCls + ' max-w-xs', value: form.person, onChange: e => set('person', e.target.value) }, [
+                            h('option', { value: '', disabled: true }, '請選擇'),
+                            ...options.value.partners.map(p => h('option', { value: p }, p))
+                        ])),
+                        question(2, '近三次領取周邊時，有幾次「只請工讀生包貨」（沒有寄出）？', radios('packOnly', SURVEY_COUNTS, times)),
+                        question(3, '近三次領取周邊時，有幾次「只請工讀生郵寄」（自己包好）？', radios('mailOnly', SURVEY_COUNTS, times)),
+                        question(4, '近三次領取周邊時，有幾次「包貨和郵寄都請工讀生協助」？', radios('both', SURVEY_COUNTS, times),
+                            { hint: '第 2～4 題加起來不會超過 3 次，全部自己處理的那幾次不用算。例如：近三次領取周邊，第一次只請工讀生包貨、第二次全部自己處理、第三次包貨和郵寄都請工讀生協助，就填第 2 題「1 次」、第 3 題「0 次」、第 4 題「1 次」。' }),
+                        question(5, '需要郵寄時，一次大概寄給幾個收件人（學校）？', radios('recipients', SURVEY_RECIPIENTS)),
+                        question(6, '自己包貨或郵寄、沒有請工讀生的原因？（可複選）', [
+                            h('div', { class: 'flex flex-wrap gap-2' },
+                                SURVEY_REASONS.map(r => pill(form.reasons.includes(r), r, () => toggleReason(r), 'checkbox'))),
+                            form.reasons.includes('其他')
+                                ? h('input', {
+                                    type: 'text', class: inputCls + ' mt-3', maxlength: 200, placeholder: '請寫下其他原因',
+                                    value: form.otherReason, onInput: e => set('otherReason', e.target.value)
+                                })
+                                : null
+                        ], { required: !reasonOptional(), hint: '近三次都有請工讀生的話，這題可以不填。' }),
+                        question(7, ['目前', sheetLink(links.value.staffMailSheet), '的「郵寄」分頁，你希望調整的地方是？'], h('textarea', {
+                            rows: 3, class: inputCls + ' resize-y', maxlength: 1000, placeholder: '沒有的話可以不填',
+                            value: form.mailSheet, onInput: e => set('mailSheet', e.target.value)
+                        }), { required: false, hint: STAFF_SHEET_LOGIN_HINT }),
+                        question(8, ['目前', sheetLink(links.value.staffPackSheet), '的「包貨」分頁，你希望調整的地方是？'], h('textarea', {
+                            rows: 3, class: inputCls + ' resize-y', maxlength: 1000, placeholder: '沒有的話可以不填',
+                            value: form.packSheet, onInput: e => set('packSheet', e.target.value)
+                        }), { required: false, hint: STAFF_SHEET_LOGIN_HINT }),
+                        question(9, '如果在倉儲系統領取周邊後，可以直接填包貨／郵寄單（自動帶入周邊，學校地址也能自動帶入），你會想用嗎？',
+                            radios('willUse', SURVEY_WILL_USE)),
+                        status.error ? h('div', { class: errorCls + ' text-center' }, '⚠️ ' + status.error) : null,
+                        h('button', { type: 'button', class: submitBtnCls + ' !mt-2', disabled: sync.saving, onClick: submit }, sync.saving ? '送出中…' : '送出問卷')
+                    ])
             ]);
         };
     }
@@ -1973,7 +2119,7 @@ createApp({
             submitReturn, submitRestock, submitWishOld,
             wishesOld, wishesNew, formWishNew, errorWishNew, submitWishNew, handleFileUpload,
             logs, filter, filteredLogs, exportLogsToExcel, exportWishesOldToExcel, exportWishesNewToExcel,
-            QuotaSection, MobileNav, FeedbackSection, obsoleteNote, canReturnOffShelf,ShelfBulletin, OffShelfBulletin, NotesBoard, openNote,
+            QuotaSection, MobileNav, FeedbackSection, SurveySection, obsoleteNote, canReturnOffShelf,ShelfBulletin, OffShelfBulletin, NotesBoard, openNote,
             WishOldList, WishNewList, WishBulletin, options, countyChoices, otherCountyChoices
         };
     },
