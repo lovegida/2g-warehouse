@@ -571,12 +571,15 @@ return function render(_ctx, _cache) {
           onClick: exportWishesNewToExcel,
           class: "bg-blue border-2 border-ink rounded-xl px-4 py-2 font-bold btn-cute text-sm"
         }, "📥 下載 Excel", 8, _hoisted_59)]), _createElementVNode("div", _hoisted_60, [
-          _createElementVNode("div", _hoisted_61, [_createElementVNode("div", null, [_cache[13] || (_cache[13] = _createElementVNode("label", { class: "block font-bold mb-1" }, [_createTextVNode("夥伴名稱 "), _createElementVNode("span", { class: "text-red-500" }, "*")], -1)), _withDirectives(_createElementVNode("input", {
+          _createElementVNode("div", _hoisted_61, [_createElementVNode("div", null, [_cache[13] || (_cache[13] = _createElementVNode("label", { class: "block font-bold mb-1" }, [_createTextVNode("夥伴名稱 "), _createElementVNode("span", { class: "text-red-500" }, "*")], -1)), _withDirectives(_createElementVNode("select", {
             "onUpdate:modelValue": $event => ((formWishNew.person) = $event),
-            type: "text",
-            class: "w-full border-2 border-ink rounded-xl p-2 bg-white",
-            placeholder: "你的名字"
-          }, null, 8, _hoisted_62), [[_vModelText, formWishNew.person]]), _cache[62] || (_cache[62] = _createElementVNode("p", { class: "text-xs text-gray-500 font-bold mt-1" }, "如果不想填寫名字，可於欄位直接填寫：匿名", -1))]), _createElementVNode("div", null, [_cache[14] || (_cache[14] = _createElementVNode("label", { class: "block font-bold mb-1" }, [_createTextVNode("新周邊名稱 "), _createElementVNode("span", { class: "text-red-500" }, "*")], -1)), _withDirectives(_createElementVNode("input", {
+            class: "w-full border-2 border-ink rounded-xl p-2 bg-white"
+          }, [
+            _createElementVNode("option", { value: "", disabled: "" }, "請選擇"),
+            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList([...options.partners, '匿名'], (o) => {
+              return (_openBlock(), _createElementBlock("option", { key: o, value: o }, _toDisplayString(o), 9, ["value"]))
+            }), 128))
+          ], 8, _hoisted_62), [[_vModelSelect, formWishNew.person]]), _cache[62] || (_cache[62] = _createElementVNode("p", { class: "text-xs text-gray-500 font-bold mt-1" }, "如果不想填寫名字，可以選最後一個選項：匿名", -1))]), _createElementVNode("div", null, [_cache[14] || (_cache[14] = _createElementVNode("label", { class: "block font-bold mb-1" }, [_createTextVNode("新周邊名稱 "), _createElementVNode("span", { class: "text-red-500" }, "*")], -1)), _withDirectives(_createElementVNode("input", {
             "onUpdate:modelValue": $event => ((formWishNew.itemName) = $event),
             type: "text",
             class: "w-full border-2 border-ink rounded-xl p-2 bg-white",
@@ -1218,11 +1221,21 @@ const field = (label, control) => h('label', { class: 'block' }, [
 
 /* ───────── 布告欄、周邊相關記事：文字存在試算表「公告」工作表，輸入通行碼後才讀取 ───────── */
 
-// 文字裡的網址變成可以點的連結
-const URL_RE = /(https?:\/\/[^\s，。、；！？）」』]+)/g;
-const linkify = text => String(text).split(URL_RE).map((part, i) => (i % 2
-    ? h('a', { href: part, target: '_blank', rel: 'noopener', class: 'underline decoration-pink decoration-2 underline-offset-4 break-all hover:text-pink' }, part)
-    : part));
+// 文字裡的網址變成可以點的連結。想讓連結顯示成文字的話，在試算表寫 [文字](網址)，例如 [昀美生活](https://ymshop.com.tw/)
+const LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s，。、；！？）」』]+)/g;
+const linkify = text => {
+    const str = String(text);
+    const parts = [];
+    let last = 0;
+    for (const m of str.matchAll(LINK_RE)) {
+        if (m.index > last) parts.push(str.slice(last, m.index));
+        const href = m[2] || m[3];
+        parts.push(h('a', { href, target: '_blank', rel: 'noopener', class: 'underline decoration-pink decoration-2 underline-offset-4 break-all hover:text-pink' }, m[1] || href));
+        last = m.index + m[0].length;
+    }
+    if (last < str.length) parts.push(str.slice(last));
+    return parts;
+};
 
 // 同一個位置的列依序整理成：段落、置中、列點（條列＋底下的小條列）、日期卡片（周邊相關記事）
 function noticeBlocks(place) {
