@@ -420,6 +420,10 @@ return function render(_ctx, _cache) {
     return (_openBlock(), _createElementBlock(_Fragment, null, [
       _createElementVNode("nav", _hoisted_1, [_Vue.createVNode(MobileNav), _createElementVNode("div", _hoisted_2, [_createElementVNode("div", _hoisted_3, [
         _createElementVNode("a", {
+          href: "#guide",
+          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'guide' ? 'bg-green shadow-cute' : 'bg-white hover:bg-green/50'])
+        }, " 使用手冊 ", 2),
+        _createElementVNode("a", {
           href: "#current",
           class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'current' ? 'bg-yellow shadow-cute' : 'bg-white hover:bg-yellow/50'])
         }, " 目前上架周邊 ", 2),
@@ -459,6 +463,7 @@ return function render(_ctx, _cache) {
         ? (_openBlock(), _createElementBlock("span", _hoisted_10, _toDisplayString(cart.length), 1))
         : _createCommentVNode("", true)], 8, _hoisted_9), [[_vShow, activeTab === 'current' || activeTab === 'discontinued']]),
       _createElementVNode("main", _hoisted_11, [
+        _Vue.createVNode(GuideSection),
         _Vue.createVNode(FeedbackSection),
         _Vue.createVNode(SurveySection),
         _Vue.createVNode(PackingSection),
@@ -1250,7 +1255,7 @@ const field = (label, control) => h('label', { class: 'block' }, [
 /* ───────── 布告欄、周邊相關記事：文字存在試算表「公告」工作表，輸入通行碼後才讀取 ───────── */
 
 // 文字裡的網址變成可以點的連結。想讓連結顯示成文字的話，在試算表寫 [文字](網址)，例如 [昀美生活](https://ymshop.com.tw/)
-const LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s，。、；！？）」』]+)/g;
+const LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s，。、；！？（）「」『』]+)/g;
 const linkify = text => {
     const str = String(text);
     const parts = [];
@@ -1271,7 +1276,7 @@ function noticeBlocks(place) {
     let card = null;
     notices.value.filter(n => n.place === place).forEach(n => {
         const style = n.style || '段落';
-        if (style === '日期') {
+        if (style === '日期' || style === '標題') {
             card = { type: 'date', text: n.text, blocks: [] };
             blocks.push(card);
             return;
@@ -1358,10 +1363,63 @@ const NotesBoard = markRaw({
     }
 });
 
+/* ───────── 使用手冊：內容在試算表「公告」工作表（位置＝使用手冊）。樣式「標題」開始新的一段，底下的段落、條列都放進這一段 ───────── */
+
+const GUIDE_COLORS = ['bg-green', 'bg-yellow', 'bg-pink', 'bg-blue'];
+// 列點本身寫了「1.」這類編號時不加圓點
+const guideList = items => h('ul', { class: 'space-y-2' }, items.map(it => h('li', { class: 'flex gap-2' }, [
+    numbered(it.text) ? null : h('span', { class: 'text-pink shrink-0' }, '●'),
+    h('div', { class: 'min-w-0 break-words' }, [
+        ...linkify(it.text),
+        it.sub.length ? h('ul', { class: 'mt-2 space-y-1 text-gray-700 bg-paper rounded-xl p-3 border border-ink/20' }, it.sub.map(sub => h('li', null, linkify(sub)))) : null
+    ])
+])));
+const guideBlock = b => (b.type === 'list'
+    ? guideList(b.items)
+    : h('p', { class: b.type === 'center' ? 'text-center' : '' }, linkify(b.text)));
+
+const GuideSection = markRaw({
+    setup() {
+        const jump = id => {
+            const el = document.getElementById(id);
+            if (el) el.scrollIntoView({ block: 'start' });
+        };
+        return () => {
+            if (activeTab.value !== 'guide') return null;
+            const blocks = noticeBlocks('使用手冊');
+            const intro = blocks.filter(b => b.type !== 'date');
+            const sections = blocks.filter(b => b.type === 'date');
+            return h('div', { class: 'max-w-4xl mx-auto', id: 'guide-top' }, [
+                h('h2', { class: 'text-3xl font-bold mb-6 flex items-center gap-3' }, [
+                    h('span', { class: 'bg-green w-4 h-8 rounded-full border-2 border-ink inline-block shrink-0' }),
+                    '使用手冊'
+                ]),
+                !blocks.length ? h('div', { class: 'bg-white border-3 border-ink rounded-3xl p-8 shadow-cute font-bold text-gray-500' }, '使用手冊還沒有內容。') : null,
+                intro.length || sections.length ? h('div', { class: 'bg-white border-3 border-ink rounded-3xl p-6 shadow-cute mb-6' }, [
+                    intro.length ? h('div', { class: 'font-bold text-gray-600 space-y-2 mb-4' }, intro.map(guideBlock)) : null,
+                    sections.length ? h('div', { class: 'flex flex-wrap gap-2' }, sections.map((sec, i) => h('button', {
+                        type: 'button', class: btnCls + ' ' + GUIDE_COLORS[i % GUIDE_COLORS.length], onClick: () => jump('guide-' + i)
+                    }, sec.text))) : null
+                ]) : null,
+                h('div', { class: 'space-y-6' }, sections.map((sec, i) => h('section', {
+                    id: 'guide-' + i, key: i, class: 'bg-white border-3 border-ink rounded-3xl p-6 shadow-cute scroll-mt-24 lg:scroll-mt-40'
+                }, [
+                    h('h3', { class: 'text-xl font-bold mb-4 inline-block px-3 py-1 border-2 border-ink rounded-xl ' + GUIDE_COLORS[i % GUIDE_COLORS.length] }, sec.text),
+                    h('div', { class: 'font-bold text-ink text-lg space-y-3' }, sec.blocks.map(guideBlock)),
+                    h('div', { class: 'text-right mt-4' }, h('button', {
+                        type: 'button', class: 'text-sm font-bold text-gray-500 hover:text-ink', onClick: () => jump('guide-top')
+                    }, '↑ 回到目錄'))
+                ])))
+            ]);
+        };
+    }
+});
+
 /* ───────── 手機、平板的分頁選單（寬度不到 1024）：只顯示目前分頁和 ☰，點開才列出全部分頁 ───────── */
 
 const activeTab = ref('current');
 const TABS = [
+    { key: 'guide', label: '使用手冊', color: 'bg-green' },
     { key: 'current', label: '目前上架周邊', color: 'bg-yellow' },
     { key: 'discontinued', label: '已下架周邊', color: 'bg-pink' },
     { key: 'wishlist', label: '許願池', color: 'bg-blue' },
@@ -1743,7 +1801,8 @@ function addPackingEntry() {
     const d = packing.draft;
     const fail = msg => { packing.error = msg; return false; };
     const mail = d.kind === '郵寄';
-    if (!d.recipient.trim()) return fail('請填寫「對象／收件人」');
+    if (!d.recipient.trim()) return fail('請填寫「收件人」');
+    if (mail && !d.phone.trim()) return fail('請填寫「收件人電話」');
     if (mail && !d.address.trim()) return fail('請填寫「收件地址」');
     if (mail && !d.mailType) return fail('請選擇「郵件類型」');
     const copies = Number(d.copies);
@@ -1876,15 +1935,17 @@ const PackingForm = markRaw({
                     choicePill(!d.needPack, PACK_NEEDS[1], () => { d.needPack = false; }, 'packing-need')
                 ])) : null,
                 schoolSearch(),
-                field('對象／收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 200, placeholder: mail ? '例如：桃園市立文華國小教務處' : '例如：教師組第四～十名', ...bind('recipient') })),
+                h('div', null, [
+                    field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 200, placeholder: mail ? '例如：桃園市立文華國小教務處' : '例如：教師組第四～十名', ...bind('recipient') })),
+                    h('p', { class: 'text-xs font-bold text-gray-500 mt-1' }, '※ 如果有指定某位老師收件，請寫老師全名')
+                ]),
                 mail ? h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('郵件類型 *', h('select', { class: inputCls, value: d.mailType, onChange: e => { d.mailType = e.target.value; } }, [
                         h('option', { value: '', disabled: true }, '請選擇'),
                         ...options.value.mailTypes.map(t => h('option', { value: t }, t))
                     ])),
-                    field('收件聯絡人', h('input', { type: 'text', class: inputCls, maxlength: 100, placeholder: '例如：黃老師', ...bind('contact') })),
-                    h('div', { class: 'sm:col-span-2' }, field('收件地址 *', h('input', { type: 'text', class: inputCls, maxlength: 200, ...bind('address') }))),
-                    field('收件人電話', h('input', { type: 'text', class: inputCls, maxlength: 50, ...bind('phone') }))
+                    field('收件人電話 *', h('input', { type: 'text', class: inputCls, maxlength: 50, ...bind('phone') })),
+                    h('div', { class: 'sm:col-span-2' }, field('收件地址 *', h('input', { type: 'text', class: inputCls, maxlength: 200, ...bind('address') })))
                 ]) : null,
                 h('div', null, [
                     h('span', { class: 'block font-bold mb-1 text-sm' }, mail && !d.needPack ? '每份內容（已經包好的話可以不填）' : '每份內容 *'),
@@ -2684,7 +2745,7 @@ createApp({
             submitReturn, submitRestock, submitWishOld,
             wishesOld, wishesNew, formWishNew, errorWishNew, submitWishNew, handleFileUpload,
             logs, filter, filteredLogs, exportLogsToExcel, exportWishesOldToExcel, exportWishesNewToExcel,
-            OTHER_DEPARTMENT, OtherDeptFields, PackingSection, openPackingFromModal, openPackingFromLog, packingCountText,
+            GuideSection, OTHER_DEPARTMENT, OtherDeptFields, PackingSection, openPackingFromModal, openPackingFromLog, packingCountText,
             QuotaSection, MobileNav, FeedbackSection, SurveySection, obsoleteNote, canReturnOffShelf,ShelfBulletin, OffShelfBulletin, NotesBoard, openNote,
             WishOldList, WishNewList, WishBulletin, options, countyChoices, otherCountyChoices
         };
