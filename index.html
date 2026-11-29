@@ -2243,13 +2243,13 @@ const QuotaSection = markRaw({
         const sum = (list, key) => list.reduce((n, q) => n + q[key], 0);
 
         // 領取或歸還的彈窗
-        const form = reactive({ open: false, mode: 'claim', item: null, quotaId: '', person: '', qty: '', reason: '', useDate: '', error: '', orderNumber: '' });
+        const form = reactive({ open: false, mode: 'claim', item: null, quotaId: '', person: '', itemName: '', qty: '', reason: '', useDate: '', error: '', orderNumber: '' });
         const selectedQuota = () => quotas.value.find(q => q.id === form.quotaId);
 
         const openForm = (item, mode) => {
             const d = new Date();
             const today = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-            Object.assign(form, { open: true, mode, item, quotaId: '', person: '', qty: '', reason: '', useDate: today, error: '', orderNumber: '' });
+            Object.assign(form, { open: true, mode, item, quotaId: '', person: '', itemName: '', qty: '', reason: '', useDate: today, error: '', orderNumber: '' });
         };
         const closeForm = () => { form.open = false; };
 
@@ -2265,7 +2265,10 @@ const QuotaSection = markRaw({
             const q = selectedQuota();
             const claim = form.mode === 'claim';
             form.error = '';
-            if (!q || !form.person || !form.qty || !form.reason || (claim && !form.useDate)) { form.error = '請填寫所有必填欄位！'; return; }
+            if (!q || !form.person || !form.qty || !form.reason || (claim && !form.useDate) || (!claim && !form.itemName.trim())) { form.error = '請填寫所有必填欄位！'; return; }
+            // 防呆：歸還要輸入完整周邊名稱，避免還錯周邊（「｜」打半形「|」、多打空白也算對）
+            const norm = x => x.replace(/\s+/g, '').replace(/｜/g, '|');
+            if (!claim && norm(form.itemName) !== norm(form.item.name)) { form.error = '周邊名稱不符！'; return; }
             const qty = Number(form.qty);
             if (!Number.isInteger(qty) || qty <= 0) { form.error = '數量必須是大於 0 的整數！'; return; }
             if (claim && qty > q.remaining) { form.error = `這筆配額只剩 ${q.remaining}，請調整數量`; return; }
@@ -2382,6 +2385,10 @@ const QuotaSection = markRaw({
                         h('option', { value: '' }, q ? '請選擇' : '請先選擇配額'),
                         ...(q ? q.partners.map(p => h('option', { value: p }, p)) : [])
                     ])),
+                    claim ? null : h('div', null, [
+                        field('歸還周邊名稱 *', h('input', { type: 'text', class: inputCls + ' bg-pink/10', ...bind('itemName') })),
+                        h('div', { class: 'text-xs text-red-500 font-bold mt-1' }, '⚠️ 請輸入完整周邊名稱：' + form.item.name)
+                    ]),
                     field(claim ? '領取數量 *' : '歸還數量 *', h('input', { type: 'number', min: 1, class: inputCls, ...bind('qty') })),
                     field(claim ? '領取原因 *' : '歸還原因 *', h('input', { class: inputCls, placeholder: claim ? '例如：教師研習後抽獎活動' : '例如：活動取消', ...bind('reason') })),
                     claim ? field('領用日期 *', h('input', { type: 'date', class: inputCls, ...bind('useDate') })) : null,
