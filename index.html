@@ -166,7 +166,6 @@ const { createElementVNode: _createElementVNode, createCommentVNode: _createComm
 
 const _hoisted_1 = { class: "sticky top-0 w-full bg-paper border-b-3 border-ink z-40 shadow-sm" }
 const _hoisted_2 = { class: "hidden lg:block max-w-6xl mx-auto px-4" }
-const _hoisted_3 = { class: "flex flex-wrap justify-center gap-2 sm:gap-4 py-4" }
 const _hoisted_4 = ["onClick"]
 const _hoisted_5 = ["onClick"]
 const _hoisted_6 = ["onClick"]
@@ -418,44 +417,7 @@ return function render(_ctx, _cache) {
     const { normalizeClass: _normalizeClass, createElementVNode: _createElementVNode, toDisplayString: _toDisplayString, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, vShow: _vShow, withDirectives: _withDirectives, createTextVNode: _createTextVNode, renderList: _renderList, Fragment: _Fragment, vModelText: _vModelText, vModelSelect: _vModelSelect, Teleport: _Teleport, createBlock: _createBlock } = _Vue
 
     return (_openBlock(), _createElementBlock(_Fragment, null, [
-      _createElementVNode("nav", _hoisted_1, [_Vue.createVNode(MobileNav), _createElementVNode("div", _hoisted_2, [_createElementVNode("div", _hoisted_3, [
-        _createElementVNode("a", {
-          href: "#guide",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'guide' ? 'bg-green shadow-cute' : 'bg-white hover:bg-green/50'])
-        }, " 使用手冊 ", 2),
-        _createElementVNode("a", {
-          href: "#current",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'current' ? 'bg-yellow shadow-cute' : 'bg-white hover:bg-yellow/50'])
-        }, " 目前上架周邊 ", 2),
-        _createElementVNode("a", {
-          href: "#discontinued",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'discontinued' ? 'bg-pink shadow-cute' : 'bg-white hover:bg-pink/50'])
-        }, " 已下架周邊 ", 2),
-        _createElementVNode("a", {
-          href: "#wishlist",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'wishlist' ? 'bg-blue shadow-cute' : 'bg-white hover:bg-blue/50'])
-        }, " 許願池 ", 2),
-        _createElementVNode("a", {
-          href: "#logs",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'logs' ? 'bg-green shadow-cute' : 'bg-white hover:bg-green/50'])
-        }, " 出入庫紀錄 ", 2),
-        _createElementVNode("a", {
-          href: "#packing",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'packing' ? 'bg-blue shadow-cute' : 'bg-white hover:bg-blue/50'])
-        }, " 包貨／郵寄 ", 2),
-        _createElementVNode("a", {
-          href: "#notes",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'notes' ? 'bg-yellow shadow-cute' : 'bg-white hover:bg-yellow/50'])
-        }, " 周邊相關記事 ", 2),
-        _createElementVNode("a", {
-          href: "#feedback",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'feedback' ? 'bg-pink shadow-cute' : 'bg-white hover:bg-pink/50'])
-        }, " 夥伴測試意見回饋表 ", 2),
-        _createElementVNode("a", {
-          href: "#survey",
-          class: _normalizeClass(['px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute', activeTab === 'survey' ? 'bg-blue shadow-cute' : 'bg-white hover:bg-blue/50'])
-        }, " 郵寄／包貨問卷 ", 2)
-      ])])]),
+      _createElementVNode("nav", _hoisted_1, [_Vue.createVNode(MobileNav), _createElementVNode("div", _hoisted_2, [_Vue.createVNode(DesktopNav)])]),
       _withDirectives(_createElementVNode("button", {
         onClick: $event => (openModal('checkout')),
         class: "fixed bottom-8 right-8 bg-blue text-ink p-4 rounded-full shadow-cute border-3 border-ink z-40 flex items-center justify-center hover:-translate-y-1 transition duration-200 w-16 h-16"
@@ -1002,7 +964,7 @@ const logs = ref([]);
 const wishesOld = ref([]);
 const wishesNew = ref([]);
 const quotas = ref([]); // 依申請配額領取的配額名單（已領、剩餘由試算表算好）
-const feedbacks = ref([]); // 夥伴測試意見回饋，新的在前
+const feedbacks = ref([]); // 夥伴意見回饋，新的在前
 const notices = ref([]); // 試算表「公告」工作表：布告欄和周邊相關記事的文字
 // 試算表「選單」工作表：夥伴代號、縣市、郵件類型、其他部門的下拉選單
 const EMPTY_OPTIONS = { partners: [], counties: [], partnerCounties: {}, otherCounties: [], mailTypes: [], departments: [] };
@@ -1440,17 +1402,18 @@ const GuideSection = markRaw({
 /* ───────── 手機、平板的分頁選單（寬度不到 1024）：只顯示目前分頁和 ☰，點開才列出全部分頁 ───────── */
 
 const activeTab = ref('current');
+// 電腦版排成兩排、每排四個，順序就是這裡的順序；hidden: true 的分頁先隱藏（拿掉 hidden 就會回來）
 const TABS = [
     { key: 'guide', label: '使用手冊', color: 'bg-green' },
     { key: 'current', label: '目前上架周邊', color: 'bg-yellow' },
     { key: 'discontinued', label: '已下架周邊', color: 'bg-pink' },
-    { key: 'wishlist', label: '許願池', color: 'bg-blue' },
     { key: 'logs', label: '出入庫紀錄', color: 'bg-green' },
+    { key: 'wishlist', label: '許願池', color: 'bg-blue' },
     { key: 'packing', label: '包貨／郵寄', color: 'bg-blue' },
+    { key: 'feedback', label: '夥伴意見回饋表', color: 'bg-pink' },
     { key: 'notes', label: '周邊相關記事', color: 'bg-yellow' },
-    { key: 'feedback', label: '夥伴測試意見回饋表', color: 'bg-pink' },
-    { key: 'survey', label: '郵寄／包貨問卷', color: 'bg-blue' },
-];
+    { key: 'survey', label: '郵寄／包貨問卷', color: 'bg-blue', hidden: true },
+].filter(t => !t.hidden);
 
 // 每個分頁有自己的網址（例如 #logs）：分頁按鈕是連結，可以右鍵在新分頁開啟，也可以用瀏覽器的上一頁回到上一個分頁
 const TAB_KEYS = TABS.map(t => t.key);
@@ -1463,6 +1426,17 @@ window.addEventListener('hashchange', () => { activeTab.value = tabFromHash(); }
 
 // 一般點擊才收起選單；按著 ⌘／Ctrl／Shift 點是開新分頁，原本的頁面不動
 const isPlainClick = e => !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+
+// 電腦版（寬度 1024 以上）的分頁按鈕：每排四個、一樣寬
+const DesktopNav = markRaw({
+    render() {
+        return h('div', { class: 'grid grid-cols-4 gap-3 xl:gap-4 py-4 max-w-4xl mx-auto' }, TABS.map(t => h('a', {
+            href: '#' + t.key,
+            class: 'text-center whitespace-nowrap px-4 py-2 rounded-2xl border-3 border-ink font-bold text-lg btn-cute '
+                + (t.key === activeTab.value ? t.color + ' shadow-cute' : 'bg-white hover:' + t.color + '/50')
+        }, t.label)));
+    }
+});
 
 const MobileNav = markRaw({
     setup() {
@@ -1504,7 +1478,7 @@ const MobileNav = markRaw({
     }
 });
 
-/* ───────── 夥伴測試意見回饋表：名稱可以不填（顯示「匿名」），送出後列在下方 ───────── */
+/* ───────── 夥伴意見回饋表：名稱可以不填（顯示「匿名」），送出後列在下方 ───────── */
 
 const FeedbackSection = markRaw({
     setup() {
@@ -1529,10 +1503,10 @@ const FeedbackSection = markRaw({
             return h('div', { class: 'max-w-4xl mx-auto' }, [
                 h('h2', { class: 'text-3xl font-bold mb-6 flex items-center gap-3' }, [
                     h('span', { class: 'bg-pink w-4 h-8 rounded-full border-2 border-ink inline-block shrink-0' }),
-                    '夥伴測試意見回饋表'
+                    '夥伴意見回饋表'
                 ]),
                 h('div', { class: 'bg-white border-3 border-ink rounded-3xl p-6 shadow-cute mb-8' }, [
-                    h('p', { class: 'font-bold text-gray-600 mb-4' }, '試用時遇到的問題、覺得不好用的地方，或希望增加的功能，都可以寫在這裡。'),
+                    h('p', { class: 'font-bold text-gray-600 mb-4' }, '使用時遇到的問題、覺得不好用的地方，或希望增加的功能，都可以寫在這裡。'),
                     h('div', { class: 'space-y-4' }, [
                         field('夥伴名稱（可以不填，不填會顯示「匿名」）', h('input', {
                             type: 'text', class: inputCls, maxlength: 30, placeholder: '匿名',
@@ -2768,7 +2742,7 @@ createApp({
             wishesOld, wishesNew, formWishNew, errorWishNew, submitWishNew, handleFileUpload,
             logs, filter, filteredLogs, exportLogsToExcel, exportWishesOldToExcel, exportWishesNewToExcel,
             GuideSection, OTHER_DEPARTMENT, OtherDeptFields, PackingSection, openPackingFromModal, openPackingFromLog, packingCountText,
-            QuotaSection, MobileNav, FeedbackSection, SurveySection, obsoleteNote, canReturnOffShelf,ShelfBulletin, OffShelfBulletin, NotesBoard, openNote,
+            QuotaSection, MobileNav, DesktopNav, FeedbackSection, SurveySection, obsoleteNote, canReturnOffShelf,ShelfBulletin, OffShelfBulletin, NotesBoard, openNote,
             WishOldList, WishNewList, WishBulletin, options, countyChoices, otherCountyChoices
         };
     },
