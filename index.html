@@ -1289,6 +1289,7 @@ function noticeBlocks(place) {
             else list.items.push({ text: n.text, sub: [] });
             return;
         }
+        if (style === '圖片') { target.push({ type: 'image', text: n.text }); return; }
         target.push({ type: style === '置中' ? 'center' : 'p', text: n.text });
     });
     return blocks;
@@ -1374,42 +1375,63 @@ const guideList = items => h('ul', { class: 'space-y-2' }, items.map(it => h('li
         it.sub.length ? h('ul', { class: 'mt-2 space-y-1 text-gray-700 bg-paper rounded-xl p-3 border border-ink/20' }, it.sub.map(sub => h('li', null, linkify(sub)))) : null
     ])
 ])));
-const guideBlock = b => (b.type === 'list'
-    ? guideList(b.items)
+// 圖片：內容寫「圖片網址｜說明文字」（說明可以不寫）；點圖片會在新分頁打開大圖
+const guideImage = text => {
+    const [url, ...rest] = String(text).split('｜');
+    const caption = rest.join('｜').trim();
+    return h('figure', { class: 'my-2' }, [
+        h('a', { href: url.trim(), target: '_blank', rel: 'noopener', class: 'inline-block max-w-full' },
+            h('img', {
+                src: url.trim(), alt: caption || '操作畫面', loading: 'lazy',
+                class: 'block max-w-full h-auto border-2 border-ink rounded-2xl shadow-cute-sm bg-white',
+                // 截圖是 2 倍解析度：顯示成實際畫面的大小（最寬 768px，手機上不超過螢幕寬）
+                onLoad: e => { e.target.style.width = Math.min(e.target.naturalWidth / 2, 768) + 'px'; }
+            })),
+        caption ? h('figcaption', { class: 'text-sm font-bold text-gray-600 mt-2' }, linkify(caption)) : null
+    ]);
+};
+const guideBlock = b => (b.type === 'list' ? guideList(b.items)
+    : b.type === 'image' ? guideImage(b.text)
     : h('p', { class: b.type === 'center' ? 'text-center' : '' }, linkify(b.text)));
 
+// 每一段只顯示標題列，點了才展開（再點一次收起來）
 const GuideSection = markRaw({
     setup() {
-        const jump = id => {
-            const el = document.getElementById(id);
-            if (el) el.scrollIntoView({ block: 'start' });
-        };
+        const opened = reactive(new Set());
+        const toggle = i => { if (opened.has(i)) opened.delete(i); else opened.add(i); };
         return () => {
             if (activeTab.value !== 'guide') return null;
             const blocks = noticeBlocks('使用手冊');
             const intro = blocks.filter(b => b.type !== 'date');
             const sections = blocks.filter(b => b.type === 'date');
-            return h('div', { class: 'max-w-4xl mx-auto', id: 'guide-top' }, [
-                h('h2', { class: 'text-3xl font-bold mb-6 flex items-center gap-3' }, [
-                    h('span', { class: 'bg-green w-4 h-8 rounded-full border-2 border-ink inline-block shrink-0' }),
-                    '使用手冊'
+            const allOpen = sections.length > 0 && sections.every((_, i) => opened.has(i));
+            return h('div', { class: 'max-w-4xl mx-auto' }, [
+                h('div', { class: 'flex flex-wrap items-end justify-between gap-3 mb-6' }, [
+                    h('h2', { class: 'text-3xl font-bold flex items-center gap-3' }, [
+                        h('span', { class: 'bg-green w-4 h-8 rounded-full border-2 border-ink inline-block shrink-0' }),
+                        '使用手冊'
+                    ]),
+                    sections.length ? h('button', {
+                        type: 'button', class: btnCls + ' bg-white text-sm',
+                        onClick: () => { if (allOpen) opened.clear(); else sections.forEach((_, i) => opened.add(i)); }
+                    }, allOpen ? '全部收合' : '全部展開') : null
                 ]),
                 !blocks.length ? h('div', { class: 'bg-white border-3 border-ink rounded-3xl p-8 shadow-cute font-bold text-gray-500' }, '使用手冊還沒有內容。') : null,
-                intro.length || sections.length ? h('div', { class: 'bg-white border-3 border-ink rounded-3xl p-6 shadow-cute mb-6' }, [
-                    intro.length ? h('div', { class: 'font-bold text-gray-600 space-y-2 mb-4' }, intro.map(guideBlock)) : null,
-                    sections.length ? h('div', { class: 'flex flex-wrap gap-2' }, sections.map((sec, i) => h('button', {
-                        type: 'button', class: btnCls + ' ' + GUIDE_COLORS[i % GUIDE_COLORS.length], onClick: () => jump('guide-' + i)
-                    }, sec.text))) : null
-                ]) : null,
-                h('div', { class: 'space-y-6' }, sections.map((sec, i) => h('section', {
-                    id: 'guide-' + i, key: i, class: 'bg-white border-3 border-ink rounded-3xl p-6 shadow-cute scroll-mt-24 lg:scroll-mt-40'
-                }, [
-                    h('h3', { class: 'text-xl font-bold mb-4 inline-block px-3 py-1 border-2 border-ink rounded-xl ' + GUIDE_COLORS[i % GUIDE_COLORS.length] }, sec.text),
-                    h('div', { class: 'font-bold text-ink text-lg space-y-3' }, sec.blocks.map(guideBlock)),
-                    h('div', { class: 'text-right mt-4' }, h('button', {
-                        type: 'button', class: 'text-sm font-bold text-gray-500 hover:text-ink', onClick: () => jump('guide-top')
-                    }, '↑ 回到目錄'))
-                ])))
+                intro.length ? h('div', { class: 'font-bold text-gray-600 space-y-2 mb-4' }, intro.map(guideBlock)) : null,
+                h('div', { class: 'space-y-3' }, sections.map((sec, i) => {
+                    const open = opened.has(i);
+                    return h('section', { key: i, class: 'bg-white border-3 border-ink rounded-3xl shadow-cute overflow-hidden' }, [
+                        h('button', {
+                            type: 'button', 'aria-expanded': String(open),
+                            class: 'w-full flex items-center gap-3 px-5 py-4 text-left hover:bg-paper',
+                            onClick: () => toggle(i)
+                        }, [
+                            h('span', { class: 'text-lg font-bold px-3 py-1 border-2 border-ink rounded-xl ' + GUIDE_COLORS[i % GUIDE_COLORS.length] }, sec.text),
+                            h('span', { class: 'ml-auto text-2xl font-bold shrink-0' }, open ? '▾' : '▸')
+                        ]),
+                        open ? h('div', { class: 'px-5 pb-6 pt-1 font-bold text-ink text-lg space-y-3 border-t-2 border-ink/10' }, sec.blocks.map(guideBlock)) : null
+                    ]);
+                }))
             ]);
         };
     }
