@@ -1252,6 +1252,7 @@ function noticeBlocks(place) {
             return;
         }
         if (style === '圖片') { target.push({ type: 'image', text: n.text }); return; }
+        if (style === '小標題') { target.push({ type: 'subhead', text: n.text }); return; }
         target.push({ type: style === '置中' ? 'center' : 'p', text: n.text });
     });
     return blocks;
@@ -1269,6 +1270,7 @@ const bulletinBody = (blocks, centered = false) => h('div', { class: 'space-y-4 
         ]);
     }
     if (b.type === 'date') return h('p', null, linkify(b.text));
+    if (b.type === 'subhead') return h('p', { class: 'text-lg font-black' }, linkify(b.text));
     return h('p', { class: b.type === 'center' ? 'text-center pt-2' : '' }, linkify(b.text));
 }));
 
@@ -1289,6 +1291,7 @@ const noticeBoard = (place, { centered = false } = {}) => markRaw({
 const ShelfBulletin = noticeBoard('上架布告欄');
 const OffShelfBulletin = noticeBoard('下架布告欄');
 const WishBulletin = noticeBoard('許願池布告欄', { centered: true });
+const PackingBulletin = noticeBoard('包貨郵寄布告欄');
 
 const DATE_COLORS = ['bg-yellow', 'bg-pink', 'bg-blue', 'bg-green'];
 
@@ -1352,8 +1355,14 @@ const guideImage = text => {
         caption ? h('figcaption', { class: 'text-sm font-bold text-gray-600 mt-2' }, linkify(caption)) : null
     ]);
 };
+// 小標題：同一段再分成幾個部分時用（例如「① 到 Slack 填寫派案表單」）
+const guideSubhead = text => h('h3', { class: 'text-xl font-black flex items-center gap-2 pt-4 first:pt-2' }, [
+    h('span', { class: 'w-2 h-6 rounded-full bg-pink border-2 border-ink inline-block shrink-0' }),
+    h('span', { class: 'min-w-0 break-words' }, linkify(text))
+]);
 const guideBlock = b => (b.type === 'list' ? guideList(b.items)
     : b.type === 'image' ? guideImage(b.text)
+    : b.type === 'subhead' ? guideSubhead(b.text)
     : h('p', { class: b.type === 'center' ? 'text-center' : '' }, linkify(b.text)));
 
 // 每一段只顯示標題列，點了才展開（再點一次收起來）
@@ -2145,6 +2154,7 @@ const PackingSection = markRaw({
                 type: 'button', class: btnCls + ' ' + (view.tab === key ? 'bg-blue shadow-cute-sm' : 'bg-white'), onClick: () => { view.tab = key; }
             }, label);
             return h('div', { class: 'max-w-4xl mx-auto' }, [
+                h(PackingBulletin),
                 h('h2', { class: 'text-3xl font-bold mb-4 flex items-center gap-3' }, [
                     h('span', { class: 'bg-blue w-4 h-8 rounded-full border-2 border-ink inline-block shrink-0' }),
                     '包貨／郵寄'
