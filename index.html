@@ -1258,10 +1258,10 @@ function noticeBlocks(place) {
     return blocks;
 }
 
-// 列點本身已經寫了「1.」這類編號時，不再加圓點
-const numbered = text => /^\d+\s*[.．、]/.test(text);
+// 列點本身已經寫了「1.」「a.」這類編號時，不再加圓點
+const numbered = text => /^(\d+|[a-zA-Z])\s*[.．、]/.test(text);
 
-// centered：整段置中，小框放在正中間、框裡的文字靠左（許願池布告欄）
+// centered：整段置中，小框放在正中間、框裡的文字靠左（目前沒有布告欄使用）
 const bulletinBody = (blocks, centered = false) => h('div', { class: 'space-y-4 font-bold text-ink' + (centered ? ' text-center' : '') }, blocks.map(b => {
     if (b.type === 'list') {
         return h('div', { class: 'bg-paper border-2 border-ink rounded-xl p-4 inline-block shadow-cute-sm ' + (centered ? 'text-left' : 'ml-6 sm:ml-8') }, [
@@ -1290,7 +1290,7 @@ const noticeBoard = (place, { centered = false } = {}) => markRaw({
 
 const ShelfBulletin = noticeBoard('上架布告欄');
 const OffShelfBulletin = noticeBoard('下架布告欄');
-const WishBulletin = noticeBoard('許願池布告欄', { centered: true });
+const WishBulletin = noticeBoard('許願池布告欄');
 const PackingBulletin = noticeBoard('包貨郵寄布告欄');
 
 const DATE_COLORS = ['bg-yellow', 'bg-pink', 'bg-blue', 'bg-green'];
