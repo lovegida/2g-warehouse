@@ -1857,7 +1857,7 @@ const blankEntry = prev => ({
 });
 
 // claim：{ orderNumber, person, purpose, items: [{ id, name, qty }] }（剛領取的周邊）
-// claim.otherJob：沒有領周邊、只請工讀生包貨／郵寄（例如寄獎狀、獎盃）。派工人在表單上選，送出後才給「寄」開頭的號碼牌
+// claim.otherJob：沒有領周邊、只請工讀生包貨／郵寄（例如寄獎狀、獎盃）。派工人在表單上選，送出後才給英文字母結尾的號碼牌（26/12/02-A）
 function openPacking(claim) {
     let saved = null;
     try { saved = JSON.parse(readLocal(PACKING_DRAFT_KEY) || 'null'); } catch (e) {}
@@ -2091,7 +2091,7 @@ const PackingForm = markRaw({
                 h('button', { class: closeBtnCls, onClick: close }, 'X'),
                 h('h3', { class: 'text-2xl font-bold mb-2 inline-block px-3 py-1 border-2 border-ink rounded-xl bg-blue' }, j.otherJob ? '📦 其他包貨／郵寄' : '📦 包貨／郵寄單'),
                 h('p', { class: 'text-sm font-bold text-gray-600 mb-4' }, j.otherJob
-                    ? '沒有領周邊、只要請工讀生包貨或寄東西（例如獎狀、獎盃）用這張。送出後會給一個「寄」開頭的號碼牌，請填到 Slack 派案表單。一位收件人填一張，同一天要完成的收件人放在同一張明細。'
+                    ? '沒有領周邊、只要請工讀生包貨或寄東西（例如獎狀、獎盃）用這張。送出後會給一個英文字母結尾的號碼牌（例如 26/12/02-A），請填到 Slack 派案表單。一位收件人填一張，同一天要完成的收件人放在同一張明細。'
                     : `號碼牌 ${j.orderNumber}｜派工人 ${j.person}。一位收件人填一張，同一天要完成的收件人放在同一張明細，最後一起送出。`),
                 packing.restored ? h('p', { class: 'text-sm font-bold bg-yellow/40 border-2 border-ink rounded-xl p-2 mb-4' }, '已恢復上次還沒送出的收件人。') : null,
                 h('div', { class: 'space-y-4' }, [
