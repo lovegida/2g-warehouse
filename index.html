@@ -1244,6 +1244,10 @@ function noticeBlocks(place) {
             return;
         }
         const target = card ? card.blocks : blocks;
+        // 折疊：可以點開／收合的一行，緊接在下面的「小條列」放進折疊裡
+        if (style === '折疊') { target.push({ type: 'fold', text: n.text, items: [] }); return; }
+        const last = target[target.length - 1];
+        if (style === '小條列' && last && last.type === 'fold') { last.items.push(n.text); return; }
         if (style === '條列' || style === '小條列') {
             let list = target[target.length - 1];
             if (!list || list.type !== 'list') { list = { type: 'list', items: [] }; target.push(list); }
@@ -1261,8 +1265,22 @@ function noticeBlocks(place) {
 // 列點本身已經寫了「1.」「a.」這類編號時，不再加圓點
 const numbered = text => /^(\d+|[a-zA-Z])\s*[.．、]/.test(text);
 
+// 折疊：標題那一行可以點開／收合，裡面的項目放在小框裡（例如包貨郵寄布告欄的「寄件資訊」）
+const foldBlock = b => h('details', { class: 'group' }, [
+    h('summary', { class: 'cursor-pointer list-none [&::-webkit-details-marker]:hidden flex flex-wrap items-center gap-x-3 gap-y-1' }, [
+        h('span', null, linkify(b.text)),
+        h('span', { class: 'text-sm border-2 border-ink rounded-xl px-2 py-0.5 bg-white shadow-cute-sm btn-cute group-open:hidden' }, '點我展開 ▸'),
+        h('span', { class: 'text-sm border-2 border-ink rounded-xl px-2 py-0.5 bg-yellow btn-cute hidden group-open:inline' }, '收合 ▾')
+    ]),
+    b.items.length ? h('div', { class: 'mt-3 bg-paper border-2 border-ink rounded-xl p-4 inline-block shadow-cute-sm ml-6 sm:ml-8' }, [
+        h('ul', { class: 'list-disc list-inside space-y-2 text-ink marker:text-pink' }, b.items.map(t =>
+            h('li', { class: numbered(t) ? 'list-none' : '' }, linkify(t))))
+    ]) : null
+]);
+
 // centered：整段置中，小框放在正中間、框裡的文字靠左（目前沒有布告欄使用）
 const bulletinBody = (blocks, centered = false) => h('div', { class: 'space-y-4 font-bold text-ink' + (centered ? ' text-center' : '') }, blocks.map(b => {
+    if (b.type === 'fold') return foldBlock(b);
     if (b.type === 'list') {
         return h('div', { class: 'bg-paper border-2 border-ink rounded-xl p-4 inline-block shadow-cute-sm ' + (centered ? 'text-left' : 'ml-6 sm:ml-8') }, [
             h('ul', { class: 'list-disc list-inside space-y-2 text-ink marker:text-pink' }, b.items.map(it =>
@@ -1270,8 +1288,8 @@ const bulletinBody = (blocks, centered = false) => h('div', { class: 'space-y-4 
         ]);
     }
     if (b.type === 'date') return h('p', null, linkify(b.text));
-    // 小標題：跟使用手冊一樣前面有粉紅色直條，第二個小標題起上方多留一點空白
-    if (b.type === 'subhead') return h('h3', { class: 'text-lg font-black flex items-center gap-2 pt-3 first:pt-0' }, [
+    // 小標題：跟使用手冊一樣前面有粉紅色直條；第二個小標題起上方加一條虛線，分開不同段落
+    if (b.type === 'subhead') return h('h3', { class: 'text-lg font-black flex items-center gap-2 border-t-2 border-dashed border-ink/25 pt-4 first:border-t-0 first:pt-0' }, [
         h('span', { class: 'w-2 h-5 rounded-full bg-pink border-2 border-ink inline-block shrink-0' }),
         h('span', { class: 'min-w-0 break-words' }, linkify(b.text))
     ]);
@@ -1367,6 +1385,7 @@ const guideSubhead = text => h('h3', { class: 'text-xl font-black flex items-cen
 const guideBlock = b => (b.type === 'list' ? guideList(b.items)
     : b.type === 'image' ? guideImage(b.text)
     : b.type === 'subhead' ? guideSubhead(b.text)
+    : b.type === 'fold' ? foldBlock(b)
     : h('p', { class: b.type === 'center' ? 'text-center' : '' }, linkify(b.text)));
 
 // 每一段只顯示標題列，點了才展開（再點一次收起來）
@@ -1758,13 +1777,13 @@ const personFrom = f => (f.person === OTHER_DEPARTMENT
     : f.person);
 
 const OtherDeptFields = markRaw({
-    props: { form: Object, wide: Boolean },
+    props: { form: Object, wide: Boolean, note: String },
     setup(props) {
         return () => {
             const f = props.form;
             if (!f || f.person !== OTHER_DEPARTMENT) return null;
             return h('div', { class: 'bg-yellow/20 border-2 border-ink rounded-xl p-3 space-y-3' + (props.wide ? ' sm:col-span-2' : '') }, [
-                h('p', { class: 'text-sm font-bold text-red-600' }, '⚠️ 其他部門領取周邊，請先跟 Lili 確認'),
+                h('p', { class: 'text-sm font-bold text-red-600' }, props.note || '⚠️ 其他部門領取周邊，請先跟 Lili 確認'),
                 h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('部門 *', h('select', { class: inputCls, value: f.dept || '', onChange: e => { f.dept = e.target.value; } }, [
                         h('option', { value: '', disabled: true }, '請選擇'),
@@ -1838,14 +1857,18 @@ const blankEntry = prev => ({
 });
 
 // claim：{ orderNumber, person, purpose, items: [{ id, name, qty }] }（剛領取的周邊）
+// claim.otherJob：沒有領周邊、只請工讀生包貨／郵寄（例如寄獎狀、獎盃）。派工人在表單上選，送出後才給「寄」開頭的號碼牌
 function openPacking(claim) {
     let saved = null;
     try { saved = JSON.parse(readLocal(PACKING_DRAFT_KEY) || 'null'); } catch (e) {}
-    const resume = !!(saved && saved.orderNumber === claim.orderNumber && saved.entries && saved.entries.length);
+    const otherJob = !!claim.otherJob;
+    const resume = !!(saved && saved.orderNumber === claim.orderNumber && !!saved.otherJob === otherJob && saved.entries && saved.entries.length);
+    const keep = key => (resume && otherJob ? saved[key] || '' : '');
     Object.assign(packing, {
         open: true, error: '', done: null, schoolQuery: '', restored: resume,
         job: {
-            orderNumber: claim.orderNumber, person: claim.person, items: claim.items.filter(i => i.qty > 0),
+            otherJob, orderNumber: claim.orderNumber, items: claim.items.filter(i => i.qty > 0),
+            person: otherJob ? keep('person') : claim.person, dept: keep('dept'), otherName: keep('otherName'),
             title: resume ? saved.title : (claim.purpose || ''), dueDate: resume ? saved.dueDate : ''
         },
         entries: resume ? saved.entries : []
@@ -1854,10 +1877,14 @@ function openPacking(claim) {
     loadSchools();
 }
 
-watch(() => packing.job && [packing.job.title, packing.job.dueDate, JSON.stringify(packing.entries)], () => {
+const openOtherPacking = () => openPacking({ otherJob: true, orderNumber: '', person: '', purpose: '', items: [] });
+
+watch(() => packing.job && [packing.job.title, packing.job.dueDate, packing.job.person, packing.job.dept, packing.job.otherName, JSON.stringify(packing.entries)], () => {
     if (!packing.job || packing.done) return;
+    const j = packing.job;
     writeLocal(PACKING_DRAFT_KEY, packing.entries.length ? JSON.stringify({
-        orderNumber: packing.job.orderNumber, title: packing.job.title, dueDate: packing.job.dueDate, entries: packing.entries
+        orderNumber: j.orderNumber, otherJob: j.otherJob, person: j.otherJob ? j.person : undefined, dept: j.dept, otherName: j.otherName,
+        title: j.title, dueDate: j.dueDate, entries: packing.entries
     }) : '');
 });
 
@@ -1889,7 +1916,9 @@ function addPackingEntry() {
         contents[it.id] = q;
     }
     const needPack = !mail || d.needPack;
-    if (needPack && !Object.keys(contents).length && !d.other.trim()) return fail('請填寫每份內容：周邊數量或其他內容');
+    if (needPack && !Object.keys(contents).length && !d.other.trim()) {
+        return fail(packing.job.items.length ? '請填寫每份內容：周邊數量或其他內容' : '請填寫「每份內容」，例如：獎狀 1 張');
+    }
     packing.entries.push({
         kind: d.kind, needPack, recipient: d.recipient.trim(), contact: mail ? d.contact.trim() : '',
         address: mail ? d.address.trim() : '', phone: mail ? d.phone.trim() : '', mailType: mail ? d.mailType : '',
@@ -1912,6 +1941,9 @@ async function submitPacking() {
     if (sync.saving) return;
     const j = packing.job;
     const fail = msg => { packing.error = msg; };
+    const person = j.otherJob ? personFrom(j) : j.person;
+    if (j.otherJob && !j.person) return fail('請選擇「派工人」');
+    if (!person) return fail('請選擇部門並填寫姓名');
     if (!j.title.trim()) return fail('請填寫「工項說明／活動項目」');
     if (!j.dueDate) return fail('請選擇「預計完成日期」');
     const d = packing.draft;
@@ -1920,7 +1952,7 @@ async function submitPacking() {
     packing.error = '';
     try {
         const result = await save('createPacking', {
-            orderNumber: j.orderNumber, person: j.person, title: j.title.trim(), dueDate: j.dueDate,
+            otherJob: j.otherJob, orderNumber: j.orderNumber, person, title: j.title.trim(), dueDate: j.dueDate,
             entries: packing.entries.map(e => ({
                 kind: e.kind, needPack: e.needPack, recipient: e.recipient, contact: e.contact, address: e.address, phone: e.phone,
                 mailType: e.mailType, copies: e.copies, other: e.other, note: e.note,
@@ -2020,7 +2052,7 @@ const PackingForm = markRaw({
                 ]) : null,
                 h('div', null, [
                     h('span', { class: 'block font-bold mb-1 text-sm' }, mail && !d.needPack ? '每份內容（已經包好的話可以不填）' : '每份內容 *'),
-                    h('div', { class: 'border-2 border-ink rounded-xl divide-y divide-ink/20 bg-paper' }, packing.job.items.map(it => {
+                    packing.job.items.length ? h('div', { class: 'border-2 border-ink rounded-xl divide-y divide-ink/20 bg-paper mb-2' }, packing.job.items.map(it => {
                         const item = allItems.value.find(x => x.id === it.id);
                         const left = claimedQty(it.id) - usedQty(it.id);
                         // 手機上數量欄會換到下一行，周邊名稱才不會擠成一小條
@@ -2039,8 +2071,11 @@ const PackingForm = markRaw({
                                 h('span', { class: 'text-sm font-bold shrink-0' }, '個/份')
                             ])
                         ]);
-                    })),
-                    h('input', { type: 'text', class: inputCls + ' mt-2', maxlength: 500, placeholder: '其他內容（不是倉儲裡的周邊），例如：獎狀、禮物卡', ...bind('other') })
+                    })) : null,
+                    h('input', {
+                        type: 'text', class: inputCls, maxlength: 500, ...bind('other'),
+                        placeholder: packing.job.items.length ? '其他內容（不是倉儲裡的周邊），例如：獎狀、禮物卡' : '例如：獎狀 1 張、獎盃 1 座'
+                    })
                 ]),
                 h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('份數 *', h('input', { type: 'number', min: 1, class: inputCls, ...bind('copies') })),
@@ -2054,10 +2089,19 @@ const PackingForm = markRaw({
             const j = packing.job;
             return h('div', { class: 'bg-paper border-3 border-ink rounded-3xl p-5 sm:p-6 shadow-cute w-full max-w-2xl relative max-h-[92vh] overflow-y-auto' }, [
                 h('button', { class: closeBtnCls, onClick: close }, 'X'),
-                h('h3', { class: 'text-2xl font-bold mb-2 inline-block px-3 py-1 border-2 border-ink rounded-xl bg-blue' }, '📦 包貨／郵寄單'),
-                h('p', { class: 'text-sm font-bold text-gray-600 mb-4' }, `號碼牌 ${j.orderNumber}｜派工人 ${j.person}。一位收件人填一張，同一天要完成的收件人放在同一張明細，最後一起送出。`),
+                h('h3', { class: 'text-2xl font-bold mb-2 inline-block px-3 py-1 border-2 border-ink rounded-xl bg-blue' }, j.otherJob ? '📦 其他包貨／郵寄' : '📦 包貨／郵寄單'),
+                h('p', { class: 'text-sm font-bold text-gray-600 mb-4' }, j.otherJob
+                    ? '沒有領周邊、只要請工讀生包貨或寄東西（例如獎狀、獎盃）用這張。送出後會給一個「寄」開頭的號碼牌，請填到 Slack 派案表單。一位收件人填一張，同一天要完成的收件人放在同一張明細。'
+                    : `號碼牌 ${j.orderNumber}｜派工人 ${j.person}。一位收件人填一張，同一天要完成的收件人放在同一張明細，最後一起送出。`),
                 packing.restored ? h('p', { class: 'text-sm font-bold bg-yellow/40 border-2 border-ink rounded-xl p-2 mb-4' }, '已恢復上次還沒送出的收件人。') : null,
                 h('div', { class: 'space-y-4' }, [
+                    j.otherJob ? h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
+                        field('派工人 *', h('select', { class: inputCls, value: j.person, onChange: e => { j.person = e.target.value; } }, [
+                            h('option', { value: '', disabled: true }, '請選擇'),
+                            ...[...options.value.partners, OTHER_DEPARTMENT].map(o => h('option', { value: o }, o))
+                        ])),
+                        h(OtherDeptFields, { form: j, wide: true, note: '⚠️ 其他部門請工讀生包貨／郵寄，請先跟 Lili 確認' })
+                    ]) : null,
                     h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                         field('工項說明／活動項目 *', h('input', {
                             type: 'text', class: inputCls, maxlength: 200, placeholder: '例如：PaGamO教師研習抽獎_桌曆',
@@ -2084,6 +2128,11 @@ const PackingForm = markRaw({
             return h('div', { class: 'bg-paper border-3 border-ink rounded-3xl p-8 shadow-cute w-full max-w-sm relative text-center' }, [
                 h('div', { class: 'text-5xl mb-4' }, '📦'),
                 h('h3', { class: 'text-2xl font-bold mb-2' }, '已送出！'),
+                packing.job.otherJob && r.orderNumber ? h('div', { class: 'mb-4' }, [
+                    h('div', { class: 'text-sm font-bold text-gray-600 mb-1' }, '號碼牌'),
+                    h('div', { class: 'bg-blue border-3 border-ink rounded-2xl py-3 px-4 text-2xl font-black text-ink shadow-cute-inner' }, r.orderNumber),
+                    h('p', { class: 'text-sm font-bold text-gray-600 mt-2' }, '請把這個號碼牌填到 Slack 派案表單的「號碼牌」。')
+                ]) : null,
                 h('p', { class: 'font-bold text-gray-600 mb-4' }, `共 ${r.count} 位收件人。`),
                 h('p', { class: 'text-sm font-bold mb-6 ' + (r.mailed ? 'text-green-700' : 'text-red-600') },
                     r.mailed ? '✓ 已寄通知信給工讀生' : '通知信沒有寄出，請另外告訴工讀生。（' + r.mailNote + '）'),
@@ -2226,6 +2275,10 @@ const PackingSection = markRaw({
                     '包貨／郵寄'
                 ]),
                 h('p', { class: 'font-bold text-gray-600 mb-4' }, '夥伴領取周邊後，需要工讀生包貨或寄出時，明細會出現在這裡。包好、寄出後請按「包貨完成」「已寄出」。夥伴要開新的明細：領取後在號碼牌畫面按「📦 需要工讀生幫忙包貨／寄出」，或到「出入庫紀錄」的「檢視明細」。'),
+                h('div', { class: 'bg-yellow/20 border-2 border-ink rounded-2xl p-4 mb-6 flex flex-wrap items-center gap-3' }, [
+                    h('p', { class: 'font-bold flex-1 min-w-[14rem]' }, '沒有領周邊，只要請工讀生包貨／寄東西（例如獎狀、獎盃、獎牌）？'),
+                    h('button', { type: 'button', class: btnCls + ' bg-white shadow-cute-sm', onClick: openOtherPacking }, '＋ 其他包貨／郵寄')
+                ]),
                 h('div', { class: 'flex gap-2 mb-6' }, [tabBtn('todo', `未完成（${todo.length}）`), tabBtn('done', `已完成（${finished.length}）`)]),
                 list.length
                     ? h('div', { class: 'space-y-6' }, list.map(jobCard))
