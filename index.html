@@ -2373,6 +2373,14 @@ const QuotaSection = markRaw({
             h('button', { class: 'w-full bg-ink text-white border-2 border-ink rounded-xl py-3 font-bold hover:bg-gray-800 btn-cute text-lg', onClick: closeForm }, '好的，我知道了！')
         ]);
 
+        // 區塊說明文字來自「公告」工作表的「配額說明」；沒有填的話顯示預設的一句
+        const quotaNotice = () => {
+            const blocks = noticeBlocks('配額說明');
+            return blocks.length
+                ? h('div', { class: 'mb-6' }, [bulletinBody(blocks)])
+                : h('p', { class: 'font-bold text-gray-600 mb-6' }, '這區的周邊是依照夥伴登記的數量採購的：只有配額名單上的夥伴可以領取，每筆配額最多領到登記的數量。');
+        };
+
         const formView = () => {
             const claim = form.mode === 'claim';
             const q = selectedQuota();
@@ -2402,7 +2410,7 @@ const QuotaSection = markRaw({
                     field(claim ? '領取數量 *' : '歸還數量 *', h('input', { type: 'number', min: 1, class: inputCls, ...bind('qty') })),
                     field(claim ? '領取原因 *' : '歸還原因 *', h('input', { class: inputCls, placeholder: claim ? '例如：教師研習後抽獎活動' : '例如：活動取消', ...bind('reason') })),
                     claim ? field('領用日期 *', h('input', { type: 'date', class: inputCls, ...bind('useDate') })) : null,
-                    h('p', { class: 'text-xs font-bold text-gray-500' }, '只有配額名單上的夥伴可以領取；名單上沒有你的話，請先跟管理者確認。'),
+                    h('p', { class: 'text-xs font-bold text-gray-500' }, '只有配額名單上的夥伴可以領取；要借用其他夥伴的配額，請先告知對方，申請人選對方，並在領取原因寫清楚。'),
                     form.error ? h('div', { class: errorCls + ' text-center' }, form.error) : null
                 ]),
                 h('button', { class: submitBtnCls, onClick: submit }, sync.saving ? '儲存中…' : claim ? '確認領取' : '確認歸還')
@@ -2416,7 +2424,7 @@ const QuotaSection = markRaw({
                     h('span', { class: 'bg-blue w-4 h-8 rounded-full border-2 border-ink inline-block' }),
                     ` 依申請配額領取 (${quotaItems.value.length}) `
                 ]),
-                h('p', { class: 'font-bold text-gray-600 mb-6' }, '這區的周邊是依照夥伴登記的數量採購的：只有配額名單上的夥伴可以領取，每筆配額最多領到登記的數量。'),
+                quotaNotice(),
                 ...quotaItems.value.map(quotaCard),
                 form.open && form.item
                     ? h(Teleport, { to: 'body' }, [
