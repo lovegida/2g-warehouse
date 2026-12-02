@@ -1270,7 +1270,11 @@ const bulletinBody = (blocks, centered = false) => h('div', { class: 'space-y-4 
         ]);
     }
     if (b.type === 'date') return h('p', null, linkify(b.text));
-    if (b.type === 'subhead') return h('p', { class: 'text-lg font-black' }, linkify(b.text));
+    // 小標題：跟使用手冊一樣前面有粉紅色直條，第二個小標題起上方多留一點空白
+    if (b.type === 'subhead') return h('h3', { class: 'text-lg font-black flex items-center gap-2 pt-3 first:pt-0' }, [
+        h('span', { class: 'w-2 h-5 rounded-full bg-pink border-2 border-ink inline-block shrink-0' }),
+        h('span', { class: 'min-w-0 break-words' }, linkify(b.text))
+    ]);
     return h('p', { class: b.type === 'center' ? 'text-center pt-2' : '' }, linkify(b.text));
 }));
 
@@ -1487,11 +1491,26 @@ const MobileNav = markRaw({
     }
 });
 
-/* ───────── 夥伴意見回饋表：名稱可以不填（顯示「匿名」），送出後列在下方 ───────── */
+/* ───────── 夥伴意見回饋表：名稱可以不填（顯示「匿名」），送出後列在下方 ─────────
+   管理者回覆寫在試算表「夥伴測試意見回饋」的「管理者回覆」欄；意見按月份分組，最新的月份預設打開 */
+
+const FEEDBACK_FILTERS = [
+    { key: 'all', label: '全部', test: () => true },
+    { key: 'pending', label: '還沒回覆', test: f => !f.reply },
+    { key: 'replied', label: '已回覆', test: f => !!f.reply },
+];
+
+// 日期時間是「2026/11/16 09:34」這種格式，取年月分組
+const feedbackMonth = date => {
+    const m = /^(\d{4})[\/-](\d{1,2})/.exec(String(date || ''));
+    return m ? { key: m[1] + '/' + m[2].padStart(2, '0'), label: m[1] + ' 年 ' + Number(m[2]) + ' 月' } : { key: '', label: '其他' };
+};
 
 const FeedbackSection = markRaw({
     setup() {
         const form = reactive({ person: '', message: '', error: '', done: false });
+        const view = reactive({ filter: 'all' });
+        const monthOpen = reactive({}); // 沒點過的月份：最新的打開，其他收合
         const submit = async () => {
             if (sync.saving) return;
             form.error = '';
@@ -1504,6 +1523,56 @@ const FeedbackSection = markRaw({
             } catch (e) {
                 form.error = e.message;
             }
+        };
+
+        const feedbackItem = (f, i) => h('li', { key: f.date + '-' + i, class: 'pl-1' }, [
+            h('div', { class: 'font-bold whitespace-pre-wrap break-words' }, f.message),
+            h('div', { class: 'text-sm text-gray-500 mt-1 flex flex-wrap items-center gap-2' }, [
+                f.person + '｜' + f.date,
+                f.reply ? null : h('span', { class: 'text-xs font-bold bg-yellow/40 border border-ink/40 rounded-lg px-2 py-0.5 text-ink' }, '還沒回覆')
+            ]),
+            f.reply ? h('div', { class: 'mt-2 bg-green/20 border-2 border-ink rounded-xl px-3 py-2' }, [
+                h('div', { class: 'text-sm font-bold mb-1' }, '💬 管理者回覆'),
+                h('div', { class: 'font-bold whitespace-pre-wrap break-words' }, linkify(f.reply))
+            ]) : null
+        ]);
+
+        // 篩選按鈕＋按月份收合的列表（list 是新的在前）
+        const feedbackList = list => {
+            const current = FEEDBACK_FILTERS.find(x => x.key === view.filter) || FEEDBACK_FILTERS[0];
+            const shown = list.filter(current.test);
+            const groups = [];
+            shown.forEach(f => {
+                const month = feedbackMonth(f.date);
+                let g = groups.find(x => x.key === month.key);
+                if (!g) groups.push(g = { ...month, items: [] });
+                g.items.push(f);
+            });
+            const isOpen = (g, i) => (g.key in monthOpen ? monthOpen[g.key] : i === 0);
+            return h('div', [
+                h('div', { class: 'flex flex-wrap gap-2 mb-4' }, FEEDBACK_FILTERS.map(x => h('button', {
+                    type: 'button', 'aria-pressed': String(view.filter === x.key),
+                    class: btnCls + ' ' + (view.filter === x.key ? 'bg-pink shadow-cute-sm' : 'bg-white'),
+                    onClick: () => { view.filter = x.key; }
+                }, x.label + '（' + list.filter(x.test).length + '）'))),
+                groups.length === 0
+                    ? h('p', { class: 'font-bold text-gray-500' }, view.filter === 'pending' ? '目前的意見都回覆了 🎉' : '目前沒有' + current.label + '的意見。')
+                    : h('div', { class: 'space-y-3' }, groups.map((g, i) => {
+                        const open = isOpen(g, i);
+                        return h('section', { key: g.key, class: 'border-2 border-ink rounded-2xl overflow-hidden' }, [
+                            h('button', {
+                                type: 'button', 'aria-expanded': String(open),
+                                class: 'w-full flex items-center gap-3 px-4 py-3 text-left font-bold hover:bg-paper',
+                                onClick: () => { monthOpen[g.key] = !open; }
+                            }, [
+                                h('span', { class: 'text-lg' }, g.label),
+                                h('span', { class: 'text-sm text-gray-500' }, g.items.length + ' 則'),
+                                h('span', { class: 'ml-auto text-2xl shrink-0' }, open ? '▾' : '▸')
+                            ]),
+                            open ? h('ul', { class: 'list-disc pl-10 pr-4 pb-4 pt-3 space-y-4 marker:text-pink border-t-2 border-ink/10' }, g.items.map(feedbackItem)) : null
+                        ]);
+                    }))
+            ]);
         };
 
         return () => {
@@ -1534,10 +1603,7 @@ const FeedbackSection = markRaw({
                     h('h3', { class: 'text-xl font-bold mb-4' }, '大家的意見（' + list.length + '）'),
                     list.length === 0
                         ? h('p', { class: 'font-bold text-gray-500' }, '還沒有人留言，歡迎當第一個！')
-                        : h('ul', { class: 'list-disc pl-6 space-y-4 marker:text-pink' }, list.map((f, i) => h('li', { key: i, class: 'pl-1' }, [
-                            h('div', { class: 'font-bold whitespace-pre-wrap break-words' }, f.message),
-                            h('div', { class: 'text-sm text-gray-500 mt-1' }, f.person + '｜' + f.date)
-                        ])))
+                        : feedbackList(list)
                 ])
             ]);
         };
