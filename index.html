@@ -2079,7 +2079,10 @@ const PackingForm = markRaw({
                 ]),
                 h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('份數 *', h('input', { type: 'number', min: 1, class: inputCls, ...bind('copies') })),
-                    field('備註', h('input', { type: 'text', class: inputCls, maxlength: 500, placeholder: '例如：每份獨立包裝', ...bind('note') }))
+                    h('div', null, [
+                        field('備註', h('input', { type: 'text', class: inputCls, maxlength: 500, placeholder: '例如：每份獨立包裝', ...bind('note') })),
+                        h('p', { class: 'text-xs font-bold text-gray-500 mt-1' }, '※ 如果夥伴有先領取裝箱的話，請記得在備註寫上你放在哪邊')
+                    ])
                 ]),
                 h('button', { type: 'button', class: 'w-full bg-green border-2 border-ink rounded-xl py-2 font-bold btn-cute', onClick: addPackingEntry }, '＋ 加入這位收件人')
             ]);
