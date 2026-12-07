@@ -349,7 +349,7 @@ const _hoisted_132 = { class: "space-y-4" }
 const _hoisted_133 = ["onUpdate:modelValue"]
 const _hoisted_134 = { class: "relative" }
 const _hoisted_135 = ["onUpdate:modelValue"]
-const _hoisted_136 = { class: "text-xs text-red-500 font-bold mt-1" }
+const _hoisted_136 = { class: "text-xs text-red-500 font-bold mt-1 whitespace-pre-line" }
 const _hoisted_137 = { class: "bg-gray-200 px-1 rounded" }
 const _hoisted_138 = ["onUpdate:modelValue"]
 const _hoisted_139 = ["onUpdate:modelValue"]
@@ -778,7 +778,7 @@ return function render(_ctx, _cache) {
                       type: "text",
                       "onUpdate:modelValue": $event => ((forms.return.itemName) = $event),
                       class: "w-full border-2 border-ink rounded-xl p-2 bg-white bg-pink/10"
-                    }, null, 8, _hoisted_135), [[_vModelText, forms.return.itemName]]), _createElementVNode("div", _hoisted_136, "⚠️ 請輸入完整周邊名稱：" + _toDisplayString(activeItem.name), 1)]),
+                    }, null, 8, _hoisted_135), [[_vModelText, forms.return.itemName]]), _createElementVNode("div", _hoisted_136, "⚠️ 名稱不會自動帶入，是防呆機制\n⚠️ 請輸入完整周邊名稱：" + _toDisplayString(activeItem.name), 1)]),
                     _createElementVNode("div", null, [_cache[39] || (_cache[39] = _createElementVNode("label", { class: "block font-bold mb-1" }, "歸還數量 *", -1)), _withDirectives(_createElementVNode("input", {
                       type: "number",
                       "onUpdate:modelValue": $event => ((forms.return.qty) = $event),
@@ -1770,7 +1770,7 @@ const SurveySection = markRaw({
 /* ───────── 其他部門：夥伴名稱選「其他部門」時，改填部門（下拉選單）和姓名，紀錄存成「部門｜姓名」 ───────── */
 
 const OTHER_DEPARTMENT = '其他部門';
-const NO_COUNTY = '不分縣市'; // 其他部門的縣市選單多這個選項，給全國性的活動用
+const ALL_COUNTIES = 'All縣市'; // 縣市選單多這個選項，給全國性、不限縣市的活動用
 // 表單上選的夥伴；選了其他部門但部門或姓名沒填完時回傳空字串
 const personFrom = f => (f.person === OTHER_DEPARTMENT
     ? (f.dept && (f.otherName || '').trim() ? f.dept + '｜' + f.otherName.trim() : '')
@@ -2527,7 +2527,7 @@ const QuotaSection = markRaw({
                     ])),
                     claim ? null : h('div', null, [
                         field('歸還周邊名稱 *', h('input', { type: 'text', class: inputCls + ' bg-pink/10', ...bind('itemName') })),
-                        h('div', { class: 'text-xs text-red-500 font-bold mt-1' }, '⚠️ 請輸入完整周邊名稱：' + form.item.name)
+                        h('div', { class: 'text-xs text-red-500 font-bold mt-1 whitespace-pre-line' }, '⚠️ 名稱不會自動帶入，是防呆機制\n⚠️ 請輸入完整周邊名稱：' + form.item.name)
                     ]),
                     field(claim ? '領取數量 *' : '歸還數量 *', h('input', { type: 'number', min: 1, class: inputCls, ...bind('qty') })),
                     field(claim ? '領取原因 *' : '歸還原因 *', h('input', { class: inputCls, placeholder: claim ? '例如：教師研習後抽獎活動' : '例如：活動取消', ...bind('reason') })),
@@ -2650,12 +2650,12 @@ createApp({
         };
 
         // 送出購物車：試算表會再檢查一次庫存，並產生號碼牌
-        // 有負責縣市的夥伴：縣市選單只出現他負責的縣市＋「其他」；只負責一個縣市就直接幫他選好
+        // 有負責縣市的夥伴：縣市選單只出現他負責的縣市＋「All縣市」＋「其他」；只負責一個縣市就直接幫他選好
+        // 沒有負責縣市的夥伴和其他部門：全部縣市＋「All縣市」
         const assignedCounties = person => (options.value.partnerCounties || {})[person] || [];
         const countyChoices = computed(() => {
-            if (forms.value.checkout.person === OTHER_DEPARTMENT) return [...options.value.counties, NO_COUNTY];
-            const mine = assignedCounties(forms.value.checkout.person);
-            return mine.length ? [...mine, '其他'] : options.value.counties;
+            const mine = forms.value.checkout.person === OTHER_DEPARTMENT ? [] : assignedCounties(forms.value.checkout.person);
+            return mine.length ? [...mine, ALL_COUNTIES, '其他'] : [...options.value.counties, ALL_COUNTIES];
         });
         // 選「其他」之後：出現這位夥伴負責縣市以外的所有縣市
         const otherCountyChoices = computed(() => {
