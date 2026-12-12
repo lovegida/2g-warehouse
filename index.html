@@ -1803,6 +1803,8 @@ const OtherDeptFields = markRaw({
 
 const PACK_NEEDS = ['需要協助包貨', '已經包好，只需要寄出'];
 const isMailEntry = e => e.kind === '郵寄';
+// 郵寄：收件學校（recipient）＋收件人（contact）合成一行，送到試算表的「對象／收件人」，寄件時照這行寫
+const entryRecipient = e => (isMailEntry(e) ? [e.recipient, e.contact].map(x => (x || '').trim()).filter(Boolean).join(' ') : e.recipient);
 const entryDone = e => (isMailEntry(e) ? e.status === '已寄出' : e.status === '包貨完成');
 const entryContentText = e => [
     ...e.contents.map(c => c.name + ' ×' + c.qty),
@@ -1899,7 +1901,9 @@ function addPackingEntry() {
     const d = packing.draft;
     const fail = msg => { packing.error = msg; return false; };
     const mail = d.kind === '郵寄';
-    if (!d.recipient.trim()) return fail('請填寫「收件人」');
+    if (mail && !d.recipient.trim()) return fail('請填寫「收件學校」');
+    if (mail && !d.contact.trim()) return fail('請填寫「收件人」');
+    if (!mail && !d.recipient.trim()) return fail('請填寫「收件人」');
     if (mail && !d.phone.trim()) return fail('請填寫「收件人電話」');
     if (mail && !d.address.trim()) return fail('請填寫「收件地址」');
     if (mail && !d.mailType) return fail('請選擇「郵件類型」');
@@ -1947,14 +1951,14 @@ async function submitPacking() {
     if (!j.title.trim()) return fail('請填寫「工項說明／活動項目」');
     if (!j.dueDate) return fail('請選擇「預計完成日期」');
     const d = packing.draft;
-    if (d.recipient.trim() || d.address.trim()) return fail('下面還有一位收件人沒有按「＋ 加入這位收件人」，請先加入或清空');
+    if (d.recipient.trim() || (isMailEntry(d) && d.contact.trim()) || d.address.trim()) return fail('下面還有一位收件人沒有按「＋ 加入這位收件人」，請先加入或清空');
     if (!packing.entries.length) return fail('請先加入至少一位收件人');
     packing.error = '';
     try {
         const result = await save('createPacking', {
             otherJob: j.otherJob, orderNumber: j.orderNumber, person, title: j.title.trim(), dueDate: j.dueDate,
             entries: packing.entries.map(e => ({
-                kind: e.kind, needPack: e.needPack, recipient: e.recipient, contact: e.contact, address: e.address, phone: e.phone,
+                kind: e.kind, needPack: e.needPack, recipient: entryRecipient(e), contact: '', address: e.address, phone: e.phone,
                 mailType: e.mailType, copies: e.copies, other: e.other, note: e.note,
                 contents: Object.entries(e.contents).map(([id, qty]) => ({ id, qty }))
             }))
@@ -1988,11 +1992,12 @@ const PackingForm = markRaw({
 
         const schoolSearch = () => {
             const matches = findSchools(packing.schoolQuery);
+            const mail = packing.draft.kind === '郵寄';
             const hint = schools.status === 'loading' ? '學校資料讀取中…'
-                : schools.status === 'error' ? '讀不到學校資料，請直接填寫收件人和地址（' + schools.error + '）'
+                : schools.status === 'error' ? '讀不到學校資料，請直接填寫' + (mail ? '收件學校和地址' : '收件人') + '（' + schools.error + '）'
                 : packing.schoolQuery.trim() && !matches.length ? '找不到符合的學校，請直接填寫' : '';
             return h('div', { class: 'bg-blue/20 border-2 border-ink rounded-xl p-3' }, [
-                field('🔍 搜尋學校（自動帶入收件人、地址、電話）', h('input', {
+                field(mail ? '🔍 搜尋學校（自動帶入收件學校、地址、電話）' : '🔍 搜尋學校（自動帶入收件人）', h('input', {
                     type: 'search', class: inputCls, placeholder: '輸入學校名稱，例如：文華國小、桃園 文華',
                     value: packing.schoolQuery, onInput: e => { packing.schoolQuery = e.target.value; }
                 })),
@@ -2008,7 +2013,7 @@ const PackingForm = markRaw({
         const entryList = () => (packing.entries.length
             ? h('div', { class: 'space-y-2' }, packing.entries.map((e, i) => h('div', { key: i, class: 'bg-white border-2 border-ink rounded-xl p-3 flex gap-3 items-start' }, [
                 h('div', { class: 'flex-1 min-w-0 text-sm font-bold' }, [
-                    h('div', { class: 'text-base' }, (i + 1) + '. ' + e.recipient),
+                    h('div', { class: 'text-base' }, (i + 1) + '. ' + entryRecipient(e)),
                     h('div', { class: 'text-gray-600' }, isMailEntry(e) ? '郵寄｜' + e.mailType + '｜' + (e.needPack ? PACK_NEEDS[0] : PACK_NEEDS[1]) : '只要包貨'),
                     isMailEntry(e) ? h('div', { class: 'text-gray-600 break-words' }, e.address + (e.phone ? '｜' + e.phone : '')) : null,
                     h('div', { class: 'text-gray-600 break-words' }, '每份：' + entryContentText({
@@ -2018,7 +2023,7 @@ const PackingForm = markRaw({
                 ]),
                 h('div', { class: 'flex flex-col gap-1 shrink-0' }, [
                     h('button', { type: 'button', class: btnCls + ' bg-white text-sm', onClick: () => editPackingEntry(i) }, '修改'),
-                    h('button', { type: 'button', class: btnCls + ' bg-pink text-sm', onClick: () => { if (confirm('確定要刪掉「' + e.recipient + '」嗎？')) packing.entries.splice(i, 1); } }, '刪除')
+                    h('button', { type: 'button', class: btnCls + ' bg-pink text-sm', onClick: () => { if (confirm('確定要刪掉「' + entryRecipient(e) + '」嗎？')) packing.entries.splice(i, 1); } }, '刪除')
                 ])
             ])))
             : h('p', { class: 'text-sm font-bold text-gray-500' }, '還沒有收件人：在下面填好一位，按「＋ 加入這位收件人」。'));
@@ -2038,9 +2043,15 @@ const PackingForm = markRaw({
                     choicePill(!d.needPack, PACK_NEEDS[1], () => { d.needPack = false; }, 'packing-need')
                 ])) : null,
                 schoolSearch(),
-                h('div', null, [
-                    field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 200, placeholder: mail ? '例如：桃園市立文華國小教務處' : '例如：教師組第四～十名', ...bind('recipient') })),
-                    h('p', { class: 'text-xs font-bold text-gray-500 mt-1' }, '※ 如果有指定某位老師收件，請寫老師全名')
+                // 郵寄：收件學校、收件人分開填，兩個都必填；只要包貨：一個「收件人」（對象）
+                mail ? h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
+                    field('收件學校 *', h('input', { type: 'text', class: inputCls, maxlength: 100, placeholder: '例如：桃園市立文華國小', ...bind('recipient') })),
+                    h('div', null, [
+                        field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 90, placeholder: '例如：教務處、王小明老師', ...bind('contact') })),
+                        h('p', { class: 'text-xs font-bold text-gray-500 mt-1' }, '※ 如果有指定某位老師收件，請寫老師全名')
+                    ])
+                ]) : h('div', null, [
+                    field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 200, placeholder: '例如：教師組第四～十名', ...bind('recipient') }))
                 ]),
                 mail ? h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('郵件類型 *', h('select', { class: inputCls, value: d.mailType, onChange: e => { d.mailType = e.target.value; } }, [
@@ -2072,9 +2083,10 @@ const PackingForm = markRaw({
                             ])
                         ]);
                     })) : null,
+                    packing.job.items.length ? h('span', { class: 'block font-bold mb-1 text-sm' }, '其他內容（不是倉儲裡的周邊，可不填）') : null,
                     h('input', {
                         type: 'text', class: inputCls, maxlength: 500, ...bind('other'),
-                        placeholder: packing.job.items.length ? '其他內容（不是倉儲裡的周邊），例如：獎狀、禮物卡' : '例如：獎狀 1 張、獎盃 1 座'
+                        placeholder: packing.job.items.length ? '例如：獎狀、禮物卡、名片' : '例如：獎狀 1 張、獎盃 1 座'
                     })
                 ]),
                 h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
@@ -2156,9 +2168,11 @@ const PackingForm = markRaw({
 // 工讀生看的「包貨／郵寄」分頁：未完成的明細依預計完成日期排，周邊總數可以點開看要分給哪些收件人
 const PackingSection = markRaw({
     setup() {
-        const view = reactive({ tab: 'todo' });
+        const view = reactive({ tab: 'todo', page: { todo: 1, done: 1 } });
         const expanded = reactive(new Set());
+        const openJobs = reactive(new Set()); // 點開的明細（預設收起來，只看標題）
         const postage = reactive({});
+        const PAGE_SIZE = 10; // 一頁最多 10 張明細，最新的在第一頁
 
         const statusCls = {
             '待包貨': 'bg-yellow', '待寄出': 'bg-yellow', '包貨完成': 'bg-blue', '已寄出': 'bg-green'
@@ -2225,18 +2239,30 @@ const PackingSection = markRaw({
             const done = job.entries.filter(entryDone).length;
             const kinds = [...new Set(job.entries.map(e => e.kind))];
             const totals = totalsOf(job);
-            return h('div', { key: job.id, class: 'bg-white border-3 border-ink rounded-3xl p-5 shadow-cute' }, [
-                h('div', { class: 'flex flex-wrap items-start justify-between gap-3 mb-3' }, [
-                    h('div', null, [
-                        h('h3', { class: 'text-xl font-bold break-words' }, job.title),
-                        h('div', { class: 'text-sm font-bold text-gray-600 mt-1' },
-                            `${kinds.length > 1 ? '包貨＋郵寄' : kinds[0] + '單'}｜派工人 ${job.person}｜號碼牌 ${job.orderNumber || '—'}｜建立 ${job.created}`)
+            const open = openJobs.has(job.id);
+            // 標題列維持原本的樣子（白底、預計日期黃色／已完成綠色）；未完成的標題前面多一朵 ✿ 當醒目提示。點標題列展開／收合
+            const header = h('button', {
+                type: 'button', 'aria-expanded': open ? 'true' : 'false',
+                class: 'w-full text-left p-5 flex flex-wrap items-start justify-between gap-3 bg-white hover:bg-paper',
+                onClick: () => { if (open) openJobs.delete(job.id); else openJobs.add(job.id); }
+            }, [
+                h('div', { class: 'flex-1 min-w-[12rem]' }, [
+                    h('h3', { class: 'text-xl font-bold break-words' }, [
+                        job.done ? null : h('span', { class: 'text-pink mr-1', 'aria-hidden': 'true' }, '✿'),
+                        job.title
                     ]),
-                    h('div', { class: 'text-right shrink-0' }, [
-                        h('div', { class: 'font-bold border-2 border-ink rounded-xl px-3 py-1 ' + (job.done ? 'bg-green' : 'bg-yellow') }, '預計 ' + job.dueDate),
-                        h('div', { class: 'text-sm font-bold text-gray-600 mt-1' }, `完成 ${done}／${job.entries.length}`)
-                    ])
+                    h('div', { class: 'text-sm font-bold text-gray-600 mt-1' },
+                        `${kinds.length > 1 ? '包貨＋郵寄' : kinds[0] + '單'}｜派工人 ${job.person}｜號碼牌 ${job.orderNumber || '—'}｜建立 ${job.created}`)
                 ]),
+                h('div', { class: 'text-right shrink-0' }, [
+                    h('div', { class: 'inline-block font-bold border-2 border-ink rounded-xl px-3 py-1 ' + (job.done ? 'bg-green' : 'bg-yellow') }, '預計 ' + job.dueDate),
+                    h('div', { class: 'text-sm font-bold text-gray-600 mt-1' }, `完成 ${done}／${job.entries.length}`),
+                    h('div', { class: 'text-sm font-bold text-gray-500 mt-1' }, open ? '收合 ▾' : '點我展開 ▸')
+                ])
+            ]);
+            return h('div', { key: job.id, class: 'bg-white border-3 border-ink rounded-3xl shadow-cute overflow-hidden' }, [
+                header,
+                open ? h('div', { class: 'px-5 pb-5' }, [
                 totals.length ? h('div', { class: 'mb-3' }, [
                     h('h4', { class: 'font-bold mb-2' }, '周邊總數（點開看要分給哪些收件人）'),
                     h('div', { class: 'border-2 border-ink rounded-2xl divide-y divide-ink/20 overflow-hidden' }, totals.map(t => {
@@ -2260,14 +2286,42 @@ const PackingSection = markRaw({
                 ]) : null,
                 h('h4', { class: 'font-bold mb-2' }, `收件人（${job.entries.length}）`),
                 h('div', { class: 'space-y-2' }, job.entries.map(entryCard))
+                ]) : null
+            ]);
+        };
+
+        // 分頁：‹ 上一頁｜1 2 3｜下一頁 ›
+        const pager = (page, pages, total) => {
+            if (pages <= 1) return null;
+            const go = n => {
+                view.page[view.tab] = n;
+                const top = document.getElementById('packing-list');
+                if (top) top.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            };
+            const btn = (label, n, opts = {}) => h('button', {
+                type: 'button', disabled: opts.disabled, 'aria-current': opts.current ? 'page' : null,
+                class: btnCls + ' text-sm min-w-[2.5rem] ' + (opts.current ? 'bg-blue shadow-cute-sm' : 'bg-white') + (opts.disabled ? ' opacity-40 cursor-not-allowed' : ''),
+                onClick: () => { if (!opts.disabled && !opts.current) go(n); }
+            }, label);
+            // 手機下方多留空間，左下角的「已同步／管理」按鈕才不會蓋住頁碼
+            return h('div', { class: 'flex flex-wrap items-center justify-center gap-2 mt-6 pb-24 sm:pb-0' }, [
+                btn('‹ 上一頁', page - 1, { disabled: page <= 1 }),
+                ...Array.from({ length: pages }, (_, i) => btn(String(i + 1), i + 1, { current: i + 1 === page })),
+                btn('下一頁 ›', page + 1, { disabled: page >= pages }),
+                h('span', { class: 'w-full text-center text-sm font-bold text-gray-500' }, `第 ${page}／${pages} 頁，共 ${total} 張明細`)
             ]);
         };
 
         return () => {
             if (activeTab.value !== 'packing') return null;
-            const todo = packingJobs.value.filter(j => !j.done).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
-            const finished = packingJobs.value.filter(j => j.done).sort((a, b) => String(b.created).localeCompare(String(a.created)));
-            const list = view.tab === 'todo' ? todo : finished;
+            // 最新建立的在最前面（同一分鐘建立的，後送出的在前）
+            const newest = (a, b) => String(b.created).localeCompare(String(a.created)) || String(b.id).localeCompare(String(a.id));
+            const todo = packingJobs.value.filter(j => !j.done).sort(newest);
+            const finished = packingJobs.value.filter(j => j.done).sort(newest);
+            const all = view.tab === 'todo' ? todo : finished;
+            const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+            const page = Math.min(Math.max(1, view.page[view.tab] || 1), pages);
+            const list = all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
             const tabBtn = (key, label) => h('button', {
                 type: 'button', class: btnCls + ' ' + (view.tab === key ? 'bg-blue shadow-cute-sm' : 'bg-white'), onClick: () => { view.tab = key; }
             }, label);
@@ -2282,9 +2336,12 @@ const PackingSection = markRaw({
                     h('p', { class: 'font-bold flex-1 min-w-[14rem]' }, '沒有領周邊，只要請工讀生包貨／寄東西（例如獎狀、獎盃、獎牌）？'),
                     h('button', { type: 'button', class: btnCls + ' bg-white shadow-cute-sm', onClick: openOtherPacking }, '＋ 其他包貨／郵寄')
                 ]),
-                h('div', { class: 'flex gap-2 mb-6' }, [tabBtn('todo', `未完成（${todo.length}）`), tabBtn('done', `已完成（${finished.length}）`)]),
+                h('div', { id: 'packing-list', class: 'flex flex-wrap items-center gap-2 mb-6 scroll-mt-40' }, [
+                    tabBtn('todo', `未完成（${todo.length}）`), tabBtn('done', `已完成（${finished.length}）`),
+                    list.length ? h('span', { class: 'text-sm font-bold text-gray-500 ml-1' }, '點明細標題可以展開／收合') : null
+                ]),
                 list.length
-                    ? h('div', { class: 'space-y-6' }, list.map(jobCard))
+                    ? h('div', null, [h('div', { class: 'space-y-4' }, list.map(jobCard)), pager(page, pages, all.length)])
                     : h('div', { class: 'text-center text-gray-500 font-bold py-12 bg-white border-3 border-ink rounded-3xl' },
                         view.tab === 'todo' ? '目前沒有要包貨或寄出的明細 🎉' : '還沒有完成的明細。')
             ]);
