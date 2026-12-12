@@ -1811,17 +1811,25 @@ const entryContentText = e => [
     ...(e.other ? [e.other] : [])
 ].join('、') || '（夥伴已經包好）';
 
+// 撤回重填：已撤回（夥伴修改中）、已重填（被新的明細取代）、已取消 的列留在試算表當紀錄，不算在明細裡
+const PACK_WITHDRAWN = '已撤回';
+const PACK_INACTIVE = [PACK_WITHDRAWN, '已重填', '已取消'];
+const activePackingRows = computed(() => packingRows.value.filter(r => !PACK_INACTIVE.includes(r.status)));
+
 // 同一張明細（同一次送出）的收件人放在一起
-const packingJobs = computed(() => {
+const groupPackingJobs = rows => {
     const jobs = new Map();
-    packingRows.value.forEach(r => {
+    rows.forEach(r => {
         if (!jobs.has(r.jobId)) {
             jobs.set(r.jobId, { id: r.jobId, created: r.created, orderNumber: r.orderNumber, person: r.person, title: r.title, dueDate: r.dueDate, entries: [] });
         }
         jobs.get(r.jobId).entries.push(r);
     });
-    return [...jobs.values()].map(job => Object.assign(job, { done: job.entries.every(entryDone) }));
-});
+    return [...jobs.values()];
+};
+const packingJobs = computed(() => groupPackingJobs(activePackingRows.value).map(job => Object.assign(job, { done: job.entries.every(entryDone) })));
+// 撤回後還沒重新送出的明細：夥伴可以繼續重填或取消，工讀生先不要做
+const withdrawnJobs = computed(() => groupPackingJobs(packingRows.value.filter(r => r.status === PACK_WITHDRAWN)));
 
 const packingCountText = orderNumber => {
     const n = packingJobs.value.filter(j => j.orderNumber === orderNumber).length;
@@ -1860,20 +1868,25 @@ const blankEntry = prev => ({
 
 // claim：{ orderNumber, person, purpose, items: [{ id, name, qty }] }（剛領取的周邊）
 // claim.otherJob：沒有領周邊、只請工讀生包貨／郵寄（例如寄獎狀、獎盃）。派工人在表單上選，送出後才給英文字母結尾的號碼牌（26/12/02-A）
+// claim.refill：撤回重填，{ replaces: 撤回的明細編號, title, dueDate, entries, person/dept/otherName }，表單先帶入原本填的內容
 function openPacking(claim) {
     let saved = null;
     try { saved = JSON.parse(readLocal(PACKING_DRAFT_KEY) || 'null'); } catch (e) {}
     const otherJob = !!claim.otherJob;
-    const resume = !!(saved && saved.orderNumber === claim.orderNumber && !!saved.otherJob === otherJob && saved.entries && saved.entries.length);
-    const keep = key => (resume && otherJob ? saved[key] || '' : '');
+    const refill = claim.refill || null;
+    const replaces = refill ? refill.replaces : '';
+    const resume = !!(saved && saved.orderNumber === claim.orderNumber && !!saved.otherJob === otherJob
+        && (saved.replaces || '') === replaces && saved.entries && saved.entries.length);
+    const from = resume ? saved : refill; // 這台裝置填到一半的優先，其次是撤回的明細
+    const keep = key => (from && otherJob ? from[key] || '' : '');
     Object.assign(packing, {
         open: true, error: '', done: null, schoolQuery: '', restored: resume,
         job: {
-            otherJob, orderNumber: claim.orderNumber, items: claim.items.filter(i => i.qty > 0),
+            otherJob, replaces, orderNumber: claim.orderNumber, items: claim.items.filter(i => i.qty > 0),
             person: otherJob ? keep('person') : claim.person, dept: keep('dept'), otherName: keep('otherName'),
-            title: resume ? saved.title : (claim.purpose || ''), dueDate: resume ? saved.dueDate : ''
+            title: from ? from.title : (claim.purpose || ''), dueDate: from ? from.dueDate : ''
         },
-        entries: resume ? saved.entries : []
+        entries: from ? from.entries : []
     });
     packing.draft = blankEntry(packing.entries[packing.entries.length - 1]);
     loadSchools();
@@ -1881,18 +1894,67 @@ function openPacking(claim) {
 
 const openOtherPacking = () => openPacking({ otherJob: true, orderNumber: '', person: '', purpose: '', items: [] });
 
+// 撤回重填：把明細的收件人帶回表單。郵寄的「對象／收件人」是「收件學校 收件人」合成的，用第一個空白拆回兩格
+const entryFromRow = r => {
+    const mail = isMailEntry(r);
+    const split = mail && !r.contact ? r.recipient.match(/^(\S+)\s+(.+)$/) : null;
+    return {
+        kind: r.kind, needPack: !mail || r.packNeed !== PACK_NEEDS[1],
+        recipient: split ? split[1] : r.recipient, contact: mail ? (split ? split[2] : r.contact || '') : '',
+        address: r.address, phone: r.phone, mailType: r.mailType, copies: r.copies,
+        contents: Object.fromEntries(r.contents.map(c => [c.id, c.qty])), other: r.other, note: r.note
+    };
+};
+// 「部門｜姓名」拆回其他部門的兩格
+const personFields = person => {
+    const m = String(person || '').match(/^(.+?)｜(.+)$/);
+    return m ? { person: OTHER_DEPARTMENT, dept: m[1], otherName: m[2] } : { person: person || '', dept: '', otherName: '' };
+};
+// 這個號碼牌領取的周邊（出入庫紀錄）；紀錄裡找不到的周邊，至少放得下原本明細裡的數量
+function claimItemsFor(job) {
+    const items = new Map();
+    logs.value.filter(l => l.orderNumber === job.orderNumber && (l.action === '領取' || l.action === '配額領取')).forEach(l => l.items.forEach(i => {
+        if (i.qtyChange >= 0) return;
+        const x = items.get(i.id) || { id: i.id, name: i.name, qty: 0 };
+        x.qty += -i.qtyChange;
+        items.set(i.id, x);
+    }));
+    const fromLogs = new Set(items.keys());
+    job.entries.forEach(e => e.contents.forEach(c => {
+        if (fromLogs.has(c.id)) return;
+        const x = items.get(c.id) || { id: c.id, name: c.name, qty: 0 };
+        x.qty += c.qty * e.copies;
+        items.set(c.id, x);
+    }));
+    return [...items.values()];
+}
+// 號碼牌結尾是英文字母的是「其他包貨／郵寄」
+const isOtherJobNumber = orderNumber => /-[A-Z]+$/.test(orderNumber || '');
+function openRefill(job) {
+    const otherJob = isOtherJobNumber(job.orderNumber);
+    openPacking({
+        otherJob, orderNumber: job.orderNumber, person: job.person, purpose: job.title,
+        items: otherJob ? [] : claimItemsFor(job),
+        refill: {
+            replaces: job.id, title: job.title, dueDate: job.dueDate, entries: job.entries.map(entryFromRow),
+            ...(otherJob ? personFields(job.person) : {})
+        }
+    });
+}
+
 watch(() => packing.job && [packing.job.title, packing.job.dueDate, packing.job.person, packing.job.dept, packing.job.otherName, JSON.stringify(packing.entries)], () => {
     if (!packing.job || packing.done) return;
     const j = packing.job;
     writeLocal(PACKING_DRAFT_KEY, packing.entries.length ? JSON.stringify({
-        orderNumber: j.orderNumber, otherJob: j.otherJob, person: j.otherJob ? j.person : undefined, dept: j.dept, otherName: j.otherName,
+        orderNumber: j.orderNumber, otherJob: j.otherJob, replaces: j.replaces || undefined,
+        person: j.otherJob ? j.person : undefined, dept: j.dept, otherName: j.otherName,
         title: j.title, dueDate: j.dueDate, entries: packing.entries
     }) : '');
 });
 
 const claimedQty = id => (packing.job.items.find(i => i.id === id) || {}).qty || 0;
 // 已經分配的數量：同一個號碼牌之前送出的明細＋這張明細已加入的收件人
-const usedQty = id => packingRows.value
+const usedQty = id => activePackingRows.value
     .filter(r => r.orderNumber && r.orderNumber === packing.job.orderNumber)
     .reduce((sum, r) => sum + r.contents.filter(c => c.id === id).reduce((n, c) => n + c.qty * r.copies, 0), 0)
     + packing.entries.reduce((sum, e) => sum + (Number(e.contents[id]) || 0) * (Number(e.copies) || 1), 0);
@@ -1956,7 +2018,7 @@ async function submitPacking() {
     packing.error = '';
     try {
         const result = await save('createPacking', {
-            otherJob: j.otherJob, orderNumber: j.orderNumber, person, title: j.title.trim(), dueDate: j.dueDate,
+            otherJob: j.otherJob, orderNumber: j.orderNumber, replaces: j.replaces || undefined, person, title: j.title.trim(), dueDate: j.dueDate,
             entries: packing.entries.map(e => ({
                 kind: e.kind, needPack: e.needPack, recipient: entryRecipient(e), contact: '', address: e.address, phone: e.phone,
                 mailType: e.mailType, copies: e.copies, other: e.other, note: e.note,
@@ -2104,8 +2166,11 @@ const PackingForm = markRaw({
             const j = packing.job;
             return h('div', { class: 'bg-paper border-3 border-ink rounded-3xl p-5 sm:p-6 shadow-cute w-full max-w-2xl relative max-h-[92vh] overflow-y-auto' }, [
                 h('button', { class: closeBtnCls, onClick: close }, 'X'),
-                h('h3', { class: 'text-2xl font-bold mb-2 inline-block px-3 py-1 border-2 border-ink rounded-xl bg-blue' }, j.otherJob ? '📦 其他包貨／郵寄' : '📦 包貨／郵寄單'),
-                h('p', { class: 'text-sm font-bold text-gray-600 mb-4' }, j.otherJob
+                h('h3', { class: 'text-2xl font-bold mb-2 inline-block px-3 py-1 border-2 border-ink rounded-xl bg-blue' },
+                    j.replaces ? '✏️ 撤回重填' : j.otherJob ? '📦 其他包貨／郵寄' : '📦 包貨／郵寄單'),
+                j.replaces ? h('p', { class: 'text-sm font-bold bg-yellow/40 border-2 border-ink rounded-xl p-3 mb-4' },
+                    `這張明細已經撤回，工讀生會先暫停。可以修改、刪除或新增收件人，改好後按最下面的「重新送出並通知工讀生」，號碼牌 ${j.orderNumber || '—'} 不會變。還沒改完可以先關掉，之後到「包貨／郵寄」分頁的「撤回修改中」按「✏️ 繼續重填」。`)
+                : h('p', { class: 'text-sm font-bold text-gray-600 mb-4' }, j.otherJob
                     ? '沒有領周邊、只要請工讀生包貨或寄東西（例如獎狀、獎盃）用這張。送出後會給一個英文字母結尾的號碼牌（例如 26/12/02-A），請填到 Slack 派案表單。一位收件人填一張，同一天要完成的收件人放在同一張明細。'
                     : `號碼牌 ${j.orderNumber}｜派工人 ${j.person}。一位收件人填一張，同一天要完成的收件人放在同一張明細，最後一起送出。`),
                 packing.restored ? h('p', { class: 'text-sm font-bold bg-yellow/40 border-2 border-ink rounded-xl p-2 mb-4' }, '已恢復上次還沒送出的收件人。') : null,
@@ -2132,7 +2197,7 @@ const PackingForm = markRaw({
                     packing.error ? h('div', { class: errorCls + ' text-center' }, '⚠️ ' + packing.error) : null,
                     h('button', {
                         type: 'button', class: submitBtnCls + ' !mt-2', disabled: sync.saving, onClick: submitPacking
-                    }, sync.saving ? '送出中…' : `送出並通知工讀生（${packing.entries.length} 位）`),
+                    }, sync.saving ? '送出中…' : `${j.replaces ? '重新送出' : '送出'}並通知工讀生（${packing.entries.length} 位）`),
                     h('p', { class: 'text-xs font-bold text-gray-500 text-center' }, '還沒送出前關掉也沒關係，這台裝置會記住填好的收件人。')
                 ])
             ]);
@@ -2142,12 +2207,13 @@ const PackingForm = markRaw({
             const r = packing.done;
             return h('div', { class: 'bg-paper border-3 border-ink rounded-3xl p-8 shadow-cute w-full max-w-sm relative text-center' }, [
                 h('div', { class: 'text-5xl mb-4' }, '📦'),
-                h('h3', { class: 'text-2xl font-bold mb-2' }, '已送出！'),
+                h('h3', { class: 'text-2xl font-bold mb-2' }, r.replaced ? '已重新送出！' : '已送出！'),
                 packing.job.otherJob && r.orderNumber ? h('div', { class: 'mb-4' }, [
                     h('div', { class: 'text-sm font-bold text-gray-600 mb-1' }, '號碼牌'),
                     h('div', { class: 'bg-blue border-3 border-ink rounded-2xl py-3 px-4 text-2xl font-black text-ink shadow-cute-inner' }, r.orderNumber),
-                    h('p', { class: 'text-sm font-bold text-gray-600 mt-2' }, '請把這個號碼牌填到 Slack 派案表單的「號碼牌」。')
+                    h('p', { class: 'text-sm font-bold text-gray-600 mt-2' }, r.replaced ? '號碼牌跟原本一樣，Slack 派案表單不用重填。' : '請把這個號碼牌填到 Slack 派案表單的「號碼牌」。')
                 ]) : null,
+                r.replaced && !packing.job.otherJob ? h('p', { class: 'text-sm font-bold text-gray-600 mb-2' }, '已取代原本撤回的明細，號碼牌不變，Slack 派案表單不用重填。') : null,
                 h('p', { class: 'font-bold text-gray-600 mb-4' }, `共 ${r.count} 位收件人。`),
                 h('p', { class: 'text-sm font-bold mb-6 ' + (r.mailed ? 'text-green-700' : 'text-red-600') },
                     r.mailed ? '✓ 已寄通知信給工讀生' : '通知信沒有寄出，請另外告訴工讀生。（' + r.mailNote + '）'),
@@ -2187,6 +2253,54 @@ const PackingSection = markRaw({
                 alert(err.message);
             }
         };
+
+        // 撤回重填：工讀生還沒開始處理（沒有包貨完成、已寄出）才能撤回，撤回後直接打開表單修改
+        const withdraw = async job => {
+            if (sync.saving) return;
+            if (!confirm(`確定要撤回「${job.title}」嗎？\n\n撤回後工讀生會先暫停（會寄信通知），你可以修改收件人再重新送出，號碼牌不會變。`)) return;
+            try {
+                const result = await save('withdrawPacking', { jobId: job.id });
+                if (result && !result.mailed) alert('已撤回，但通知信沒有寄出，請另外告訴工讀生先暫停。（' + result.mailNote + '）');
+                const withdrawn = withdrawnJobs.value.find(j => j.id === job.id);
+                if (withdrawn) openRefill(withdrawn);
+            } catch (err) {
+                alert(err.message);
+            }
+        };
+        const cancelJob = async job => {
+            if (sync.saving) return;
+            if (!confirm(`確定要取消「${job.title}」嗎？\n\n取消後這張明細就不會再出現，工讀生也不用做了（會寄信通知）。`)) return;
+            try {
+                const result = await save('cancelPacking', { jobId: job.id });
+                if (result && !result.mailed) alert('已取消，但通知信沒有寄出，請另外告訴工讀生不用做了。（' + result.mailNote + '）');
+            } catch (err) {
+                alert(err.message);
+            }
+        };
+        const withdrawBar = job => {
+            const started = job.entries.some(e => e.status === '包貨完成' || e.status === '已寄出');
+            return h('div', { class: 'mt-4 pt-3 border-t-2 border-dashed border-ink/30 flex flex-wrap items-center gap-3' }, started
+                ? [h('p', { class: 'text-sm font-bold text-gray-500' }, '工讀生已經開始處理，不能撤回重填；要修改請在 Slack 告訴工讀生，或找 Lili。')]
+                : [
+                    h('button', { type: 'button', class: btnCls + ' bg-white text-sm', disabled: sync.saving, onClick: () => withdraw(job) }, '↩︎ 撤回重填'),
+                    h('p', { class: 'flex-1 min-w-[12rem] text-sm font-bold text-gray-500' }, '派工人送出後發現填錯：工讀生還沒開始處理前，可以撤回、修改後重新送出（號碼牌不變）。')
+                ]);
+        };
+        const withdrawnCard = job => h('div', { key: job.id, class: 'bg-grayLight/40 border-3 border-dashed border-ink rounded-3xl p-5' }, [
+            h('div', { class: 'flex flex-wrap items-start justify-between gap-3' }, [
+                h('div', { class: 'flex-1 min-w-[12rem]' }, [
+                    h('h3', { class: 'text-xl font-bold break-words' }, job.title),
+                    h('div', { class: 'text-sm font-bold text-gray-600 mt-1' },
+                        `派工人 ${job.person}｜號碼牌 ${job.orderNumber || '—'}｜${job.entries.length} 位收件人｜撤回 ${job.entries[0].updated}`)
+                ]),
+                h('span', { class: 'border-2 border-ink rounded-full px-3 py-0.5 text-sm font-bold bg-white shrink-0' }, '↩︎ 撤回修改中')
+            ]),
+            h('p', { class: 'text-sm font-bold text-gray-700 mt-2' }, '派工人正在修改，工讀生請先不要包貨或寄出；重新送出後會變成新的明細。'),
+            h('div', { class: 'flex flex-wrap gap-2 mt-3' }, [
+                h('button', { type: 'button', class: btnCls + ' bg-yellow', disabled: sync.saving, onClick: () => openRefill(job) }, '✏️ 繼續重填'),
+                h('button', { type: 'button', class: btnCls + ' bg-white text-sm', disabled: sync.saving, onClick: () => cancelJob(job) }, '不需要了，取消這張')
+            ])
+        ]);
 
         const postageInput = e => h('input', {
             type: 'text', class: inputCls + ' !w-28 !py-1', placeholder: '郵資', maxlength: 50,
@@ -2285,7 +2399,8 @@ const PackingSection = markRaw({
                     }))
                 ]) : null,
                 h('h4', { class: 'font-bold mb-2' }, `收件人（${job.entries.length}）`),
-                h('div', { class: 'space-y-2' }, job.entries.map(entryCard))
+                h('div', { class: 'space-y-2' }, job.entries.map(entryCard)),
+                job.done ? null : withdrawBar(job)
                 ]) : null
             ]);
         };
@@ -2340,6 +2455,10 @@ const PackingSection = markRaw({
                     tabBtn('todo', `未完成（${todo.length}）`), tabBtn('done', `已完成（${finished.length}）`),
                     list.length ? h('span', { class: 'text-sm font-bold text-gray-500 ml-1' }, '點明細標題可以展開／收合') : null
                 ]),
+                view.tab === 'todo' && withdrawnJobs.value.length ? h('div', { class: 'mb-6' }, [
+                    h('h3', { class: 'font-bold text-lg mb-2' }, `↩︎ 撤回修改中（${withdrawnJobs.value.length}）`),
+                    h('div', { class: 'space-y-3' }, withdrawnJobs.value.map(withdrawnCard))
+                ]) : null,
                 list.length
                     ? h('div', null, [h('div', { class: 'space-y-4' }, list.map(jobCard)), pager(page, pages, all.length)])
                     : h('div', { class: 'text-center text-gray-500 font-bold py-12 bg-white border-3 border-ink rounded-3xl' },
