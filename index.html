@@ -1767,11 +1767,11 @@ const SurveySection = markRaw({
     }
 });
 
-/* ───────── 其他部門：夥伴名稱選「其他部門」時，改填部門（下拉選單）和姓名，紀錄存成「部門｜姓名」 ───────── */
+/* ───────── 其他部門：夥伴名稱選「其他部門」時，改填部門（下拉選單）和代號，紀錄存成「部門｜代號」 ───────── */
 
 const OTHER_DEPARTMENT = '其他部門';
 const ALL_COUNTIES = 'All縣市'; // 縣市選單多這個選項，給全國性、不限縣市的活動用
-// 表單上選的夥伴；選了其他部門但部門或姓名沒填完時回傳空字串
+// 表單上選的夥伴；選了其他部門但部門或代號沒填完時回傳空字串
 const personFrom = f => (f.person === OTHER_DEPARTMENT
     ? (f.dept && (f.otherName || '').trim() ? f.dept + '｜' + f.otherName.trim() : '')
     : f.person);
@@ -1789,8 +1789,8 @@ const OtherDeptFields = markRaw({
                         h('option', { value: '', disabled: true }, '請選擇'),
                         ...options.value.departments.map(d => h('option', { value: d }, d))
                     ])),
-                    field('姓名 *', h('input', {
-                        type: 'text', class: inputCls, maxlength: 30, placeholder: '例如：王小明',
+                    field('代號 *', h('input', {
+                        type: 'text', class: inputCls, maxlength: 30, placeholder: '例如：Amy',
                         value: f.otherName || '', onInput: e => { f.otherName = e.target.value; }
                     }))
                 ])
@@ -1905,7 +1905,7 @@ const entryFromRow = r => {
         contents: Object.fromEntries(r.contents.map(c => [c.id, c.qty])), other: r.other, note: r.note
     };
 };
-// 「部門｜姓名」拆回其他部門的兩格
+// 「部門｜代號」拆回其他部門的兩格
 const personFields = person => {
     const m = String(person || '').match(/^(.+?)｜(.+)$/);
     return m ? { person: OTHER_DEPARTMENT, dept: m[1], otherName: m[2] } : { person: person || '', dept: '', otherName: '' };
@@ -2009,7 +2009,7 @@ async function submitPacking() {
     const fail = msg => { packing.error = msg; };
     const person = j.otherJob ? personFrom(j) : j.person;
     if (j.otherJob && !j.person) return fail('請選擇「派工人」');
-    if (!person) return fail('請選擇部門並填寫姓名');
+    if (!person) return fail('請選擇部門並填寫代號');
     if (!j.title.trim()) return fail('請填寫「工項說明／活動項目」');
     if (!j.dueDate) return fail('請選擇「預計完成日期」');
     const d = packing.draft;
@@ -2260,7 +2260,7 @@ const PackingSection = markRaw({
         const openWithdraw = job => { Object.assign(withdrawForm, { job, title: '', by: '', error: '', copied: false }); };
         const closeWithdraw = () => { withdrawForm.job = null; };
         const normText = x => String(x || '').replace(/\s+/g, '').replace(/｜/g, '|').toLowerCase();
-        // 撤回夥伴：夥伴代號（不分大小寫）；其他部門的明細也可以輸入派工人的姓名
+        // 撤回夥伴：夥伴代號（不分大小寫）；其他部門的明細也可以輸入派工人的代號
         const withdrawer = (text, job) => {
             const t = normText(text);
             if (!t) return '';
@@ -2925,7 +2925,7 @@ createApp({
             const location = f.location === '其他' ? f.otherLocation : f.location;
             const person = personFrom(f);
             if(f.person === OTHER_DEPARTMENT && !person) {
-                modal.value.error = "請選擇部門並填寫姓名！";
+                modal.value.error = "請選擇部門並填寫代號！";
                 return;
             }
             if(!person || !location || !f.purpose || !f.useDate) {
@@ -2964,7 +2964,7 @@ createApp({
             const f = forms.value.return;
             const item = activeItem.value;
             const person = personFrom(f);
-            if(f.person === OTHER_DEPARTMENT && !person) { modal.value.error = "請選擇部門並填寫姓名！"; return; }
+            if(f.person === OTHER_DEPARTMENT && !person) { modal.value.error = "請選擇部門並填寫代號！"; return; }
             if(!person || !f.itemName || !f.qty || !f.reason) { modal.value.error = "請填寫所有必填欄位！"; return; }
             if(f.itemName !== item.name) { modal.value.error = "周邊名稱不符！"; return; }
             const q = parseInt(f.qty);
