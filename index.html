@@ -2337,7 +2337,7 @@ const PackingForm = markRaw({
                 class: inputCls + ' min-h-[9rem]', rows: 6, value: packing.batchText, onInput: e => { packing.batchText = e.target.value; },
                 placeholder: mail ? '例如：\n三年一班 王小明老師\n三年二班 李小華老師\n（可以從 Excel 複製一整欄貼上）' : '例如：\n教師組第一名\n教師組第二名\n（可以從 Excel 複製一整欄貼上）'
             }),
-            h('p', { class: 'text-xs font-bold text-gray-600 mt-1' },
+            h('p', { class: 'text-xs font-bold mt-1', style: { color: '#0066FF' } },
                 `共 ${batchNames(packing.batchText).length} 位。${mail ? '收件學校、地址、電話、郵件類型、' : ''}每份內容、份數、備註會套用到每一位。`)
         ]);
 
@@ -2371,7 +2371,7 @@ const PackingForm = markRaw({
                 ]) : h('div', null, [
                     batch ? batchBox(false) : field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 200, placeholder: '例如：教師組第四～十名', ...bind('recipient') }))
                 ]),
-                h('button', { type: 'button', class: 'text-sm font-bold text-ink underline text-left', onClick: toggleBatch },
+                h('button', { type: 'button', class: 'text-sm font-bold underline text-left', style: { color: '#0066FF' }, onClick: toggleBatch },
                     batch ? '← 改回一次加入一位' : mail ? '📋 同一所學校要寄給很多位老師／班級？一次貼上收件人名單' : '📋 很多位收件人的內容都一樣？一次貼上收件人名單'),
                 mail ? h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('郵件類型 *', h('select', { class: inputCls, value: d.mailType, onChange: e => { d.mailType = e.target.value; } }, [
