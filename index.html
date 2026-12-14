@@ -2692,14 +2692,23 @@ const PackingSection = markRaw({
             const totals = totalsOf(job);
             const open = openJobs.has(job.id);
             // 標題列維持原本的樣子（白底、預計日期黃色／已完成綠色）；未完成的標題前面多一朵 ✿ 當醒目提示。點標題列展開／收合
-            const header = h('button', {
-                type: 'button', 'aria-expanded': open ? 'true' : 'false',
-                class: 'w-full text-left p-5 flex flex-wrap items-start justify-between gap-3 bg-white hover:bg-paper',
-                onClick: () => { if (open) openJobs.delete(job.id); else openJobs.add(job.id); }
+            // 標題列不用 <button>（按鈕裡的字選不起來），讓派案名稱、號碼牌可以選取複製：
+            // 拖曳選字不會展開／收合；雙擊、三擊選字時，把第一下的展開／收合改回來
+            const toggle = () => { if (openJobs.has(job.id)) openJobs.delete(job.id); else openJobs.add(job.id); };
+            const header = h('div', {
+                role: 'button', tabindex: 0, 'aria-expanded': open ? 'true' : 'false',
+                class: 'w-full text-left p-5 flex flex-wrap items-start justify-between gap-3 bg-white hover:bg-paper cursor-pointer select-text',
+                onClick: e => {
+                    if (e.detail > 1) { if (e.detail === 2) toggle(); return; }
+                    const sel = window.getSelection();
+                    if (sel && !sel.isCollapsed && e.currentTarget.contains(sel.anchorNode)) return;
+                    toggle();
+                },
+                onKeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(); } }
             }, [
                 h('div', { class: 'flex-1 min-w-[12rem]' }, [
                     h('h3', { class: 'text-xl font-bold break-words' }, [
-                        job.done ? null : h('span', { class: 'text-pink mr-1', 'aria-hidden': 'true' }, '✿'),
+                        job.done ? null : h('span', { class: 'text-pink mr-1 select-none', 'aria-hidden': 'true' }, '✿'),
                         job.title
                     ]),
                     h('div', { class: 'text-sm font-bold text-gray-600 mt-1' },
