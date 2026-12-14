@@ -1859,7 +1859,8 @@ const findSchools = query => {
 
 // 填到一半的明細記在這台裝置，不小心關掉再打開同一個號碼牌時可以接著填
 const PACKING_DRAFT_KEY = 'packingDraft';
-const packing = reactive({ open: false, job: null, entries: [], draft: null, error: '', done: null, schoolQuery: '', restored: false });
+const packing = reactive({ open: false, job: null, entries: [], draft: null, error: '', done: null, schoolQuery: '', restored: false, batchMode: false, batchText: '', importNote: '', importError: '' });
+const MAX_PACKING_ENTRIES = 200; // 一張明細最多幾位收件人（Code.gs 也會檢查）
 const blankEntry = prev => ({
     kind: prev ? prev.kind : '郵寄', needPack: prev ? prev.needPack : true,
     recipient: '', contact: '', address: '', phone: '', mailType: prev ? prev.mailType : '',
@@ -1880,7 +1881,7 @@ function openPacking(claim) {
     const from = resume ? saved : refill; // 這台裝置填到一半的優先，其次是撤回的明細
     const keep = key => (from && otherJob ? from[key] || '' : '');
     Object.assign(packing, {
-        open: true, error: '', done: null, schoolQuery: '', restored: resume,
+        open: true, error: '', done: null, schoolQuery: '', restored: resume, batchMode: false, batchText: '', importNote: '', importError: '',
         job: {
             otherJob, replaces, orderNumber: claim.orderNumber, items: claim.items.filter(i => i.qty > 0),
             person: otherJob ? keep('person') : claim.person, dept: keep('dept'), otherName: keep('otherName'),
@@ -1959,41 +1960,91 @@ const usedQty = id => activePackingRows.value
     .reduce((sum, r) => sum + r.contents.filter(c => c.id === id).reduce((n, c) => n + c.qty * r.copies, 0), 0)
     + packing.entries.reduce((sum, e) => sum + (Number(e.contents[id]) || 0) * (Number(e.copies) || 1), 0);
 
-function addPackingEntry() {
-    const d = packing.draft;
-    const fail = msg => { packing.error = msg; return false; };
+// 把表單（或 Excel 的一列）整理成一位收件人，有問題回傳 { error }。
+// count：同樣的資料要加幾位（一次貼上多位收件人）；extra：同一批前面已經算進去、但還沒加入清單的周邊數量（Excel 匯入）
+function buildEntry(d, count = 1, extra = {}) {
+    const text = key => String(d[key] ?? '').trim();
     const mail = d.kind === '郵寄';
-    if (mail && !d.recipient.trim()) return fail('請填寫「收件學校」');
-    if (mail && !d.contact.trim()) return fail('請填寫「收件人」');
-    if (!mail && !d.recipient.trim()) return fail('請填寫「收件人」');
-    if (mail && !d.phone.trim()) return fail('請填寫「收件人電話」');
-    if (mail && !d.address.trim()) return fail('請填寫「收件地址」');
-    if (mail && !d.mailType) return fail('請選擇「郵件類型」');
+    if (mail && !text('recipient')) return { error: '請填寫「收件學校」' };
+    if (mail && !text('contact')) return { error: '請填寫「收件人」' };
+    if (!mail && !text('recipient')) return { error: '請填寫「收件人」' };
+    if (mail && !text('phone')) return { error: '請填寫「收件人電話」' };
+    if (mail && !text('address')) return { error: '請填寫「收件地址」' };
+    if (mail && !d.mailType) return { error: '請選擇「郵件類型」' };
     const copies = Number(d.copies);
-    if (!Number.isInteger(copies) || copies <= 0) return fail('「份數」必須是大於 0 的整數');
+    if (!Number.isInteger(copies) || copies <= 0) return { error: '「份數」必須是大於 0 的整數' };
     const contents = {};
     for (const it of packing.job.items) {
         const raw = d.contents[it.id];
         if (raw === '' || raw == null || Number(raw) === 0) continue;
         const q = Number(raw);
-        if (!Number.isInteger(q) || q < 0) return fail(`「${it.name}」的數量必須是整數`);
-        const left = claimedQty(it.id) - usedQty(it.id);
-        if (q * copies > left) return fail(`「${it.name}」這次領取 ${claimedQty(it.id)} 個，還沒分配的只剩 ${left} 個（每份 ${q} 個 × ${copies} 份 = ${q * copies} 個）`);
+        if (!Number.isInteger(q) || q < 0) return { error: `「${it.name}」的數量必須是整數` };
+        const left = claimedQty(it.id) - usedQty(it.id) - (extra[it.id] || 0);
+        const need = q * copies * count;
+        if (need > left) return { error: `「${it.name}」這次領取 ${claimedQty(it.id)} 個，還沒分配的只剩 ${left} 個（每份 ${q} 個 × ${copies} 份${count > 1 ? ' × ' + count + ' 位' : ''} = ${need} 個）` };
         contents[it.id] = q;
     }
     const needPack = !mail || d.needPack;
-    if (needPack && !Object.keys(contents).length && !d.other.trim()) {
-        return fail(packing.job.items.length ? '請填寫每份內容：周邊數量或其他內容' : '請填寫「每份內容」，例如：獎狀 1 張');
+    if (needPack && !Object.keys(contents).length && !text('other')) {
+        return { error: packing.job.items.length ? '請填寫每份內容：周邊數量或其他內容' : '請填寫「每份內容」，例如：獎狀 1 張' };
     }
-    packing.entries.push({
-        kind: d.kind, needPack, recipient: d.recipient.trim(), contact: mail ? d.contact.trim() : '',
-        address: mail ? d.address.trim() : '', phone: mail ? d.phone.trim() : '', mailType: mail ? d.mailType : '',
-        copies, contents, other: d.other.trim(), note: d.note.trim()
-    });
+    const entry = {
+        kind: d.kind, needPack, recipient: text('recipient'), contact: mail ? text('contact') : '',
+        address: mail ? text('address') : '', phone: mail ? text('phone') : '', mailType: mail ? d.mailType : '',
+        copies, contents, other: text('other'), note: text('note')
+    };
+    // 跟 Code.gs 的長度限制一樣，送出時才不會被擋
+    if (entryRecipient(entry).length > 200) return { error: mail ? '「收件學校」加「收件人」太長了（最多 200 個字）' : '「收件人」太長了（最多 200 個字）' };
+    if (entry.address.length > 200) return { error: '「收件地址」太長了（最多 200 個字）' };
+    if (entry.phone.length > 50) return { error: '「收件人電話」太長了（最多 50 個字）' };
+    if (entry.other.length > 500) return { error: '「其他內容」太長了（最多 500 個字）' };
+    if (entry.note.length > 500) return { error: '「備註」太長了（最多 500 個字）' };
+    return { entry };
+}
+
+// 一次貼上多位收件人：一行一位；從 Excel 複製好幾欄時，同一行的欄位用空白接起來
+const batchNames = text => String(text || '').split(/\r?\n/)
+    .map(line => line.split('\t').map(x => x.trim()).filter(Boolean).join(' ')).filter(Boolean);
+
+function addPackingEntry() {
+    const d = packing.draft;
+    const fail = msg => { packing.error = msg; return false; };
+    const mail = d.kind === '郵寄';
+    const names = packing.batchMode ? batchNames(packing.batchText) : null;
+    if (names && !names.length) return fail('請在「收件人名單」貼上收件人，一行一位');
+    const count = names ? names.length : 1;
+    if (packing.entries.length + count > MAX_PACKING_ENTRIES) {
+        return fail(`一張明細最多 ${MAX_PACKING_ENTRIES} 位收件人（清單裡已經有 ${packing.entries.length} 位，這次要加 ${count} 位），超過請分成兩張明細`);
+    }
+    const nameKey = mail ? 'contact' : 'recipient';
+    const r = buildEntry(names ? { ...d, [nameKey]: names[0] } : d, count);
+    if (r.error) return fail(names ? r.error.replace('請填寫「收件人」', '請在「收件人名單」貼上收件人') : r.error);
+    const list = names ? names.map(n => ({ ...r.entry, contents: { ...r.entry.contents }, [nameKey]: n })) : [r.entry];
+    const tooLong = list.find(e => entryRecipient(e).length > 200);
+    if (tooLong) return fail(`收件人名單有一行太長了：「${(tooLong[nameKey] || '').slice(0, 20)}…」`);
+    packing.entries.push(...list);
     packing.draft = blankEntry(d);
     packing.error = '';
     packing.schoolQuery = '';
+    packing.batchMode = false;
+    packing.batchText = '';
+    packing.importNote = names ? `✓ 已加入 ${count} 位收件人，請檢查上面的清單` : '';
     return true;
+}
+
+// 「與上一位相同」：把上一位收件人的學校資料／每份內容／備註帶進表單，帶入後還可以改
+const lastPackingEntry = () => packing.entries[packing.entries.length - 1] || null;
+function copyFromLast(part) {
+    const e = lastPackingEntry();
+    const d = packing.draft;
+    if (!e || !d) return;
+    if (part === 'school' && isMailEntry(e)) {
+        Object.assign(d, { kind: e.kind, needPack: e.needPack, mailType: e.mailType, recipient: e.recipient, address: e.address, phone: e.phone });
+        packing.schoolQuery = '';
+    }
+    if (part === 'contents') Object.assign(d, { contents: { ...e.contents }, other: e.other, copies: e.copies });
+    if (part === 'note') d.note = e.note;
+    packing.error = '';
 }
 
 function editPackingEntry(i) {
@@ -2001,6 +2052,166 @@ function editPackingEntry(i) {
     packing.draft = { ...blankEntry(e), ...e, contents: { ...e.contents } };
     packing.entries.splice(i, 1);
     packing.error = '';
+    packing.batchMode = false;
+    packing.importNote = '';
+}
+
+/* ───────── 包貨／郵寄單的 Excel 範本與匯入：收件人很多時（例如大型活動），夥伴填好 Excel 再匯入 ───────── */
+const PACKING_SHEET_NAME = '收件人';
+const PACKING_QTY_SUFFIX = '（每份幾個）';
+const headerKey = x => String(x ?? '').replace(/\s+/g, '').replace(/\(/g, '（').replace(/\)/g, '）');
+// Excel 把電話當成數字時，開頭的 0 會不見（0229557936 → 229557936），補回來
+const phoneText = v => (typeof v === 'number' ? '0' + String(v) : String(v ?? '').trim());
+// 學校名稱比對：不管空白、臺／台、「市立」「縣立」的「立」、國民小學／國小
+const schoolKey = x => String(x || '').replace(/\s+/g, '').replace(/臺/g, '台').replace(/國民小學/g, '國小').replace(/國民中學/g, '國中').replace(/立/g, '');
+function lookupSchool(name) {
+    const k = schoolKey(name);
+    if (!k) return { count: 0 };
+    const exact = schools.list.filter(s => schoolKey(s[0]) === k);
+    const found = exact.length ? exact : schools.list.filter(s => schoolKey(s[0]).includes(k));
+    return found.length === 1 ? { school: found[0] } : { count: found.length };
+}
+
+// 範本的欄位：周邊依這張明細領取的周邊產生，每個周邊一欄
+function packingColumns() {
+    const items = packing.job.items;
+    const types = options.value.mailTypes;
+    return [
+        { key: 'kind', header: '寄出或包貨', width: 12, help: '填「寄出」或「只要包貨」（夥伴自己帶走）；空白＝寄出' },
+        { key: 'needPack', header: '包貨', width: 22, help: `寄出的才要填：「${PACK_NEEDS[0]}」或「${PACK_NEEDS[1]}」；空白＝${PACK_NEEDS[0]}` },
+        { key: 'school', header: '收件學校', width: 26, help: '寄出必填。請寫學校全名，例如：新北市立自強國小（系統會用它找地址和電話）' },
+        { key: 'contact', header: '收件人', width: 20, help: '必填，例如：童安妮 老師、三年一班；有指定老師收件，請寫老師全名。只要包貨的話，填要交給誰' },
+        { key: 'mailType', header: '郵件類型', width: 12, help: '寄出必填，可以填：' + types.join('、') },
+        { key: 'phone', header: '收件人電話', width: 16, help: '可以留空：系統會用「收件學校」從學校名錄帶入' },
+        { key: 'address', header: '收件地址', width: 40, help: '可以留空：系統會用「收件學校」從學校名錄帶入' },
+        ...items.map(it => ({
+            key: 'item:' + it.id, id: it.id, header: it.name + PACKING_QTY_SUFFIX, width: Math.max(14, it.name.length * 2 + 10),
+            help: `每份放幾個，不放就留空（這次領取 ${it.qty} 個，還沒分配 ${claimedQty(it.id) - usedQty(it.id)} 個）`
+        })),
+        { key: 'other', header: '其他內容', width: 24, help: items.length ? '不是倉儲裡的周邊才填，例如：桌曆 1、獎狀 1 張；可不填' : '必填，每份要寄的東西，例如：獎狀 1 張、獎盃 1 座' },
+        { key: 'copies', header: '份數', width: 8, help: '同一位收件人寄幾份；空白＝1' },
+        { key: 'note', header: '備註', width: 40, help: '可不填，例如：包裹需標註「PaGamO素養任務局－中獎好禮」' }
+    ];
+}
+
+function downloadPackingTemplate() {
+    const j = packing.job;
+    const cols = packingColumns();
+    const sheet = XLSX.utils.aoa_to_sheet([cols.map(c => c.header)]);
+    sheet['!cols'] = cols.map(c => ({ wch: c.width }));
+    const guide = XLSX.utils.aoa_to_sheet([
+        ['包貨／郵寄單 Excel 範本'],
+        [`工項說明：${j.title || '（還沒填）'}｜號碼牌：${j.orderNumber || '送出後才會有'}`],
+        ['1. 在「收件人」工作表，從第 2 列開始一列填一位收件人；第 1 列的欄位名稱不要改。'],
+        ['2. 每一位的內容都一樣時，填好第一列後往下拉（或複製貼上）就好。'],
+        ['3. 填好後存檔，回到網站的包貨／郵寄單按「📤 匯入 Excel」，匯入後可以在網站上檢查、修改，再按送出。'],
+        [`4. 一張明細最多 ${MAX_PACKING_ENTRIES} 位收件人。`],
+        [],
+        ['欄位', '怎麼填'],
+        ...cols.map(c => [c.header, c.help])
+    ]);
+    guide['!cols'] = [{ wch: 26 }, { wch: 100 }];
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, PACKING_SHEET_NAME);
+    XLSX.utils.book_append_sheet(book, guide, '填寫說明');
+    const name = String(j.title || j.orderNumber || '').trim().replace(/[\\/:*?"<>|\[\]]/g, '_').slice(0, 40);
+    XLSX.writeFile(book, name ? `包貨郵寄範本_${name}.xlsx` : '包貨郵寄範本.xlsx');
+}
+
+// 匯入 Excel：每一列都檢查過才加入；只要有一列有問題，就整份都不加入，列出要修改的列
+async function importPackingExcel(file) {
+    if (!file) return;
+    packing.importNote = '';
+    packing.importError = '';
+    const fail = msg => { packing.importError = msg; };
+    if (schools.status === 'loading') return fail('學校資料還在讀取中，請等幾秒再匯入一次');
+    let rows;
+    try {
+        const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        const sheet = book.Sheets[PACKING_SHEET_NAME] || book.Sheets[book.SheetNames[0]];
+        rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true, blankrows: false });
+    } catch (e) {
+        return fail('讀不到這個檔案，請用「📥 下載 Excel 範本」下載的檔案填寫（.xlsx）');
+    }
+    const cols = packingColumns();
+    const head = (rows[0] || []).map(headerKey);
+    const at = {};
+    cols.forEach(c => { const i = head.indexOf(headerKey(c.header)); if (i >= 0) at[c.key] = i; });
+    packing.job.items.forEach(it => { // 欄位名稱只寫周邊名稱也可以
+        if (at['item:' + it.id] == null && head.indexOf(headerKey(it.name)) >= 0) at['item:' + it.id] = head.indexOf(headerKey(it.name));
+    });
+    if (at.contact == null) return fail('Excel 第 1 列找不到「收件人」欄。請用「📥 下載 Excel 範本」下載的檔案填寫，第 1 列的欄位名稱不要改');
+    const used = new Set(Object.values(at));
+    const strange = head.filter((x, i) => x.endsWith(PACKING_QTY_SUFFIX) && !used.has(i));
+    if (strange.length) return fail(`Excel 裡的「${strange.join('」「')}」不是這次領取的周邊，請重新下載這張明細的範本`);
+    const data = rows.slice(1).map((r, i) => ({ r, line: i + 2 })).filter(x => x.r.some(v => String(v ?? '').trim() !== ''));
+    if (!data.length) return fail('Excel 裡沒有收件人：請從第 2 列開始，一列填一位');
+    if (packing.entries.length + data.length > MAX_PACKING_ENTRIES) {
+        return fail(`一張明細最多 ${MAX_PACKING_ENTRIES} 位收件人：Excel 有 ${data.length} 位${packing.entries.length ? '，清單裡已經有 ' + packing.entries.length + ' 位' : ''}，請分成兩張明細`);
+    }
+    const types = options.value.mailTypes;
+    const extra = {};
+    const added = [];
+    const errors = [];
+    let filled = 0;
+    for (const { r, line } of data) {
+        const cell = key => (at[key] == null ? '' : r[at[key]]);
+        const text = key => String(cell(key) ?? '').trim();
+        const err = msg => { errors.push(`第 ${line} 列：${msg}`); };
+        const kindText = text('kind');
+        const kind = !kindText || kindText.includes('寄') ? '郵寄' : kindText.includes('包') ? '包貨' : '';
+        if (!kind) { err('「寄出或包貨」請填「寄出」或「只要包貨」'); continue; }
+        const mail = kind === '郵寄';
+        const packText = text('needPack');
+        const needPack = !packText || packText.includes('需要協助') ? true : /已|不/.test(packText) ? false : null;
+        if (mail && needPack === null) { err(`「包貨」請填「${PACK_NEEDS[0]}」或「${PACK_NEEDS[1]}」`); continue; }
+        const school = text('school');
+        const contact = text('contact');
+        const d = {
+            kind, needPack: needPack !== false, recipient: mail ? school : [school, contact].filter(Boolean).join(' '), contact: mail ? contact : '',
+            mailType: mail ? text('mailType') : '', phone: mail ? phoneText(cell('phone')) : '', address: mail ? text('address') : '',
+            copies: text('copies') === '' ? 1 : text('copies'), other: text('other'), note: text('note'), contents: {}
+        };
+        packing.job.items.forEach(it => { d.contents[it.id] = text('item:' + it.id); });
+        if (mail) {
+            if (!school) { err('請填「收件學校」'); continue; }
+            if (!contact) { err('請填「收件人」'); continue; }
+            if (!d.mailType) { err('請填「郵件類型」' + (types.length ? '（可以填：' + types.join('、') + '）' : '')); continue; }
+            if (types.length && !types.includes(d.mailType)) { err(`「郵件類型」填了「${d.mailType}」，請改成：${types.join('、')}`); continue; }
+            if (!d.phone || !d.address) {
+                const found = schools.status === 'ready' ? lookupSchool(school) : { count: -1 };
+                if (found.school) {
+                    if (!d.address) { d.address = found.school[2]; d.recipient = found.school[0]; }
+                    if (!d.phone) d.phone = found.school[3];
+                    filled++;
+                }
+                const missing = [!d.phone && '收件人電話', !d.address && '收件地址'].filter(Boolean).join('和');
+                if (missing) {
+                    err(found.count > 1 ? `學校名錄有 ${found.count} 所學校符合「${school}」，請寫學校全名，或直接填${missing}`
+                        : found.count === 0 ? `學校名錄找不到「${school}」，請確認學校名稱，或直接填${missing}`
+                        : `請填${missing}`);
+                    continue;
+                }
+            }
+        }
+        const res = buildEntry(d, 1, extra);
+        if (res.error) {
+            const msg = res.error.includes('每份內容')
+                ? (packing.job.items.length ? '請填周邊數量或「其他內容」' : '請填「其他內容」（每份要寄的東西，例如：獎狀 1 張）')
+                : res.error.replace('請填寫', '請填').replace('請選擇', '請填');
+            err(msg);
+            continue;
+        }
+        added.push(res.entry);
+        Object.entries(res.entry.contents).forEach(([id, q]) => { extra[id] = (extra[id] || 0) + q * res.entry.copies; });
+    }
+    if (errors.length) {
+        return fail(`Excel 有 ${errors.length} 個地方要修改，這次還沒有加入任何收件人。改好後存檔，再匯入一次：\n`
+            + errors.slice(0, 12).join('\n') + (errors.length > 12 ? `\n…還有 ${errors.length - 12} 個` : ''));
+    }
+    packing.entries.push(...added);
+    packing.importError = '';
+    packing.importNote = `✓ 已從 Excel 匯入 ${added.length} 位收件人${filled ? `（${filled} 位的電話或地址是用學校名錄帶入的）` : ''}，請檢查下面的清單，沒問題再按送出`;
 }
 
 async function submitPacking() {
@@ -2013,6 +2224,7 @@ async function submitPacking() {
     if (!j.title.trim()) return fail('請填寫「工項說明／活動項目」');
     if (!j.dueDate) return fail('請選擇「預計完成日期」');
     const d = packing.draft;
+    if (packing.batchMode && batchNames(packing.batchText).length) return fail('下面的收件人名單還沒有按「＋ 加入」，請先加入或清空');
     if (d.recipient.trim() || (isMailEntry(d) && d.contact.trim()) || d.address.trim()) return fail('下面還有一位收件人沒有按「＋ 加入這位收件人」，請先加入或清空');
     if (!packing.entries.length) return fail('請先加入至少一位收件人');
     packing.error = '';
@@ -2072,6 +2284,19 @@ const PackingForm = markRaw({
             ]);
         };
 
+        // Excel 範本／匯入：收件人很多時用
+        const excelBar = () => h('div', { class: 'bg-green/20 border-2 border-ink rounded-xl p-3 mb-3' }, [
+            h('p', { class: 'text-sm font-bold mb-2' }, '📊 收件人很多（例如大型活動要寄幾十、上百份）？可以下載 Excel 範本填好，再匯入'),
+            h('div', { class: 'flex flex-wrap gap-2' }, [
+                h('button', { type: 'button', class: btnCls + ' bg-white text-sm', onClick: downloadPackingTemplate }, '📥 下載 Excel 範本'),
+                h('label', { class: btnCls + ' bg-white text-sm cursor-pointer' }, [
+                    '📤 匯入 Excel',
+                    h('input', { type: 'file', accept: '.xlsx,.xls,.csv', class: 'hidden', onChange: e => { const f = e.target.files[0]; e.target.value = ''; importPackingExcel(f); } })
+                ])
+            ]),
+            h('p', { class: 'text-xs font-bold text-gray-600 mt-2' }, '電話、地址可以留空，系統會用學校名稱從學校名錄帶入；匯入後會列在下面，可以檢查、修改再送出。')
+        ]);
+
         const entryList = () => (packing.entries.length
             ? h('div', { class: 'space-y-2' }, packing.entries.map((e, i) => h('div', { key: i, class: 'bg-white border-2 border-ink rounded-xl p-3 flex gap-3 items-start' }, [
                 h('div', { class: 'flex-1 min-w-0 text-sm font-bold' }, [
@@ -2090,9 +2315,36 @@ const PackingForm = markRaw({
             ])))
             : h('p', { class: 'text-sm font-bold text-gray-500' }, '還沒有收件人：在下面填好一位，按「＋ 加入這位收件人」。'));
 
+        // 「與上一位相同」按鈕：清單裡有收件人才出現；學校資料只有上一位是郵寄才有
+        const sameBtn = (part, label, tip) => {
+            const e = lastPackingEntry();
+            if (!e || (part === 'school' && !isMailEntry(e))) return null;
+            return h('button', { type: 'button', title: tip, class: btnCls + ' bg-yellow text-xs !px-2 !py-0.5', onClick: () => copyFromLast(part) }, label);
+        };
+        const labelRow = (label, btn) => h('div', { class: 'flex flex-wrap items-center justify-between gap-2 mb-1' }, [h('span', { class: 'font-bold text-sm' }, label), btn]);
+
+        // 一次貼上多位收件人：同一所學校寄給很多位老師／班級
+        const toggleBatch = () => {
+            const d = packing.draft;
+            const key = d.kind === '郵寄' ? 'contact' : 'recipient';
+            if (!packing.batchMode && d[key].trim() && !packing.batchText.trim()) { packing.batchText = d[key].trim(); d[key] = ''; }
+            packing.batchMode = !packing.batchMode;
+            packing.error = '';
+        };
+        const batchBox = mail => h('div', null, [
+            h('span', { class: 'block font-bold mb-1 text-sm' }, '收件人名單 *（一行一位）'),
+            h('textarea', {
+                class: inputCls + ' min-h-[9rem]', rows: 6, value: packing.batchText, onInput: e => { packing.batchText = e.target.value; },
+                placeholder: mail ? '例如：\n三年一班 王小明老師\n三年二班 李小華老師\n（可以從 Excel 複製一整欄貼上）' : '例如：\n教師組第一名\n教師組第二名\n（可以從 Excel 複製一整欄貼上）'
+            }),
+            h('p', { class: 'text-xs font-bold text-gray-600 mt-1' },
+                `共 ${batchNames(packing.batchText).length} 位。${mail ? '收件學校、地址、電話、郵件類型、' : ''}每份內容、份數、備註會套用到每一位。`)
+        ]);
+
         const entryForm = () => {
             const d = packing.draft;
             const mail = d.kind === '郵寄';
+            const batch = packing.batchMode;
             const bind = key => ({ value: d[key], onInput: e => { d[key] = e.target.value; } });
             return h('div', { class: 'bg-white border-2 border-ink rounded-2xl p-4 space-y-4' }, [
                 h('h4', { class: 'font-bold text-lg' }, '新增一位收件人（對象）'),
@@ -2104,17 +2356,23 @@ const PackingForm = markRaw({
                     choicePill(d.needPack, PACK_NEEDS[0], () => { d.needPack = true; }, 'packing-need'),
                     choicePill(!d.needPack, PACK_NEEDS[1], () => { d.needPack = false; }, 'packing-need')
                 ])) : null,
+                sameBtn('school') ? h('div', { class: 'flex flex-wrap items-center gap-2' }, [
+                    sameBtn('school', '🏫 與上一位學校資料相同', '帶入上一位的收件學校、地址、電話、郵件類型'),
+                    h('span', { class: 'text-xs font-bold text-gray-500' }, '帶入收件學校、地址、電話、郵件類型；收件人要另外填')
+                ]) : null,
                 schoolSearch(),
                 // 郵寄：收件學校、收件人分開填，兩個都必填；只要包貨：一個「收件人」（對象）
                 mail ? h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
-                    field('收件學校 *', h('input', { type: 'text', class: inputCls, maxlength: 100, placeholder: '例如：桃園市立文華國小', ...bind('recipient') })),
-                    h('div', null, [
+                    h('div', { class: batch ? 'sm:col-span-2' : '' }, field('收件學校 *', h('input', { type: 'text', class: inputCls, maxlength: 100, placeholder: '例如：桃園市立文華國小', ...bind('recipient') }))),
+                    batch ? h('div', { class: 'sm:col-span-2' }, batchBox(true)) : h('div', null, [
                         field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 90, placeholder: '例如：教務處、王小明老師', ...bind('contact') })),
                         h('p', { class: 'text-xs font-bold text-gray-500 mt-1' }, '※ 如果有指定某位老師收件，請寫老師全名')
                     ])
                 ]) : h('div', null, [
-                    field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 200, placeholder: '例如：教師組第四～十名', ...bind('recipient') }))
+                    batch ? batchBox(false) : field('收件人 *', h('input', { type: 'text', class: inputCls, maxlength: 200, placeholder: '例如：教師組第四～十名', ...bind('recipient') }))
                 ]),
+                h('button', { type: 'button', class: 'text-sm font-bold text-ink underline text-left', onClick: toggleBatch },
+                    batch ? '← 改回一次加入一位' : mail ? '📋 同一所學校要寄給很多位老師／班級？一次貼上收件人名單' : '📋 很多位收件人的內容都一樣？一次貼上收件人名單'),
                 mail ? h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('郵件類型 *', h('select', { class: inputCls, value: d.mailType, onChange: e => { d.mailType = e.target.value; } }, [
                         h('option', { value: '', disabled: true }, '請選擇'),
@@ -2124,7 +2382,7 @@ const PackingForm = markRaw({
                     h('div', { class: 'sm:col-span-2' }, field('收件地址 *', h('input', { type: 'text', class: inputCls, maxlength: 200, ...bind('address') })))
                 ]) : null,
                 h('div', null, [
-                    h('span', { class: 'block font-bold mb-1 text-sm' }, mail && !d.needPack ? '每份內容（已經包好的話可以不填）' : '每份內容 *'),
+                    labelRow(mail && !d.needPack ? '每份內容（已經包好的話可以不填）' : '每份內容 *', sameBtn('contents', '📦 與上一位內容相同', '帶入上一位的周邊數量、其他內容和份數')),
                     packing.job.items.length ? h('div', { class: 'border-2 border-ink rounded-xl divide-y divide-ink/20 bg-paper mb-2' }, packing.job.items.map(it => {
                         const item = allItems.value.find(x => x.id === it.id);
                         const left = claimedQty(it.id) - usedQty(it.id);
@@ -2154,11 +2412,13 @@ const PackingForm = markRaw({
                 h('div', { class: 'grid grid-cols-1 sm:grid-cols-2 gap-3' }, [
                     field('份數 *', h('input', { type: 'number', min: 1, class: inputCls, ...bind('copies') })),
                     h('div', null, [
-                        field('備註', h('input', { type: 'text', class: inputCls, maxlength: 500, placeholder: '例如：每份獨立包裝', ...bind('note') })),
+                        labelRow('備註', sameBtn('note', '📝 與上一位備註相同', '帶入上一位的備註')),
+                        h('input', { type: 'text', class: inputCls, maxlength: 500, placeholder: '例如：每份獨立包裝', ...bind('note') }),
                         h('p', { class: 'text-xs font-bold text-gray-500 mt-1' }, '※ 如果夥伴有先領取裝箱的話，請記得在備註寫上你放在哪邊')
                     ])
                 ]),
-                h('button', { type: 'button', class: 'w-full bg-green border-2 border-ink rounded-xl py-2 font-bold btn-cute', onClick: addPackingEntry }, '＋ 加入這位收件人')
+                h('button', { type: 'button', class: 'w-full bg-green border-2 border-ink rounded-xl py-2 font-bold btn-cute', onClick: addPackingEntry },
+                    batch ? `＋ 加入這 ${batchNames(packing.batchText).length} 位收件人` : '＋ 加入這位收件人')
             ]);
         };
 
@@ -2190,11 +2450,20 @@ const PackingForm = markRaw({
                         field('預計完成日期 *', h('input', { type: 'date', class: inputCls, value: j.dueDate, onInput: e => { j.dueDate = e.target.value; } }))
                     ]),
                     h('div', null, [
-                        h('h4', { class: 'font-bold text-lg mb-2' }, `這張明細的收件人（${packing.entries.length}）`),
+                        h('div', { class: 'flex flex-wrap items-center justify-between gap-2 mb-2' }, [
+                            h('h4', { class: 'font-bold text-lg' }, `這張明細的收件人（${packing.entries.length}）`),
+                            packing.entries.length > 1 ? h('button', {
+                                type: 'button', class: btnCls + ' bg-pink text-xs',
+                                onClick: () => { if (confirm(`確定要刪掉全部 ${packing.entries.length} 位收件人嗎？`)) { packing.entries = []; packing.importNote = ''; packing.importError = ''; } }
+                            }, '🗑 全部刪除') : null
+                        ]),
+                        excelBar(),
+                        packing.importError ? h('div', { class: errorCls + ' mb-2' + (packing.importError.includes('\n') ? ' text-left whitespace-pre-line' : '') }, '⚠️ ' + packing.importError) : null,
+                        packing.importNote ? h('p', { class: 'text-sm font-bold bg-green/30 border-2 border-ink rounded-xl p-2 mb-2' }, packing.importNote) : null,
                         entryList()
                     ]),
                     entryForm(),
-                    packing.error ? h('div', { class: errorCls + ' text-center' }, '⚠️ ' + packing.error) : null,
+                    packing.error ? h('div', { class: errorCls + (packing.error.includes('\n') ? ' text-left whitespace-pre-line' : ' text-center') }, '⚠️ ' + packing.error) : null,
                     h('button', {
                         type: 'button', class: submitBtnCls + ' !mt-2', disabled: sync.saving, onClick: submitPacking
                     }, sync.saving ? '送出中…' : `${j.replaces ? '重新送出' : '送出'}並通知工讀生（${packing.entries.length} 位）`),
