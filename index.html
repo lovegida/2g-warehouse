@@ -2080,7 +2080,7 @@ function packingColumns() {
         { key: 'kind', header: '寄出或包貨', width: 12, help: '填「寄出」或「只要包貨」（夥伴自己帶走）；空白＝寄出' },
         { key: 'needPack', header: '包貨', width: 22, help: `寄出的才要填：「${PACK_NEEDS[0]}」或「${PACK_NEEDS[1]}」；空白＝${PACK_NEEDS[0]}` },
         { key: 'school', header: '收件學校', width: 26, help: '寄出必填。請寫學校全名，例如：新北市立自強國小（系統會用它找地址和電話）' },
-        { key: 'contact', header: '收件人', width: 20, help: '必填，例如：童安妮 老師、三年一班；有指定老師收件，請寫老師全名。只要包貨的話，填要交給誰' },
+        { key: 'contact', header: '收件人', width: 20, help: '必填，例如：王小明老師、三年一班；有指定老師收件，請寫老師全名。只要包貨的話，填要交給誰' },
         { key: 'mailType', header: '郵件類型', width: 12, help: '寄出必填，可以填：' + types.join('、') },
         { key: 'phone', header: '收件人電話', width: 16, help: '可以留空：系統會用「收件學校」從學校名錄帶入' },
         { key: 'address', header: '收件地址', width: 40, help: '可以留空：系統會用「收件學校」從學校名錄帶入' },
@@ -2506,16 +2506,15 @@ const PackingSection = markRaw({
         const view = reactive({ tab: 'todo', page: { todo: 1, done: 1 } });
         const expanded = reactive(new Set());
         const openJobs = reactive(new Set()); // 點開的明細（預設收起來，只看標題）
-        const postage = reactive({});
         const PAGE_SIZE = 10; // 一頁最多 10 張明細，最新的在第一頁
 
         const statusCls = {
             '待包貨': 'bg-yellow', '待寄出': 'bg-yellow', '包貨完成': 'bg-blue', '已寄出': 'bg-green'
         };
-        const update = async (e, status, withPostage) => {
+        // 郵資目前不用填也不顯示（後端仍保留「郵資」欄，之後要恢復只要把輸入框加回來）
+        const update = async (e, status) => {
             if (sync.saving) return;
             const data = { id: e.id, status };
-            if (withPostage) data.postage = String(postage[e.id] ?? e.postage ?? '').trim();
             try {
                 await save('updatePacking', data);
             } catch (err) {
@@ -2645,18 +2644,14 @@ const PackingSection = markRaw({
             ])
         ]);
 
-        const postageInput = e => h('input', {
-            type: 'text', class: inputCls + ' !w-28 !py-1', placeholder: '郵資', maxlength: 50,
-            value: postage[e.id] ?? e.postage, onInput: ev => { postage[e.id] = ev.target.value; }
-        });
         const actions = e => {
             const mail = isMailEntry(e);
             const back = label => h('button', { type: 'button', class: btnCls + ' bg-white text-sm', disabled: sync.saving, onClick: () => update(e, label) }, '↩︎ 改回' + label);
-            const go = (label, status, withPostage) => h('button', { type: 'button', class: btnCls + ' bg-green', disabled: sync.saving, onClick: () => update(e, status, withPostage) }, label);
+            const go = (label, status) => h('button', { type: 'button', class: btnCls + ' bg-green', disabled: sync.saving, onClick: () => update(e, status) }, label);
             const row = children => h('div', { class: 'flex flex-wrap items-center gap-2 mt-3' }, children);
             if (e.status === '待包貨') return row([go('✓ 包貨完成', '包貨完成')]);
-            if (e.status === '待寄出') return row([postageInput(e), go('✓ 已寄出', '已寄出', true)]);
-            if (e.status === '包貨完成') return row(mail ? [postageInput(e), go('✓ 已寄出', '已寄出', true), back('待包貨')] : [back('待包貨')]);
+            if (e.status === '待寄出') return row([go('✓ 已寄出', '已寄出')]);
+            if (e.status === '包貨完成') return row(mail ? [go('✓ 已寄出', '已寄出'), back('待包貨')] : [back('待包貨')]);
             if (e.status === '已寄出') return row([back(e.packNeed === PACK_NEEDS[1] ? '待寄出' : '包貨完成')]);
             return null;
         };
@@ -2674,8 +2669,7 @@ const PackingSection = markRaw({
                     mail && e.phone ? h('div', null, '電話：' + e.phone) : null,
                     mail && e.contact ? h('div', null, '聯絡人：' + e.contact) : null,
                     h('div', null, '每份內容：' + entryContentText(e) + '｜共 ' + e.copies + ' 份'),
-                    e.note ? h('div', null, '備註：' + e.note) : null,
-                    e.postage && e.status === '已寄出' ? h('div', null, '郵資：' + e.postage) : null
+                    e.note ? h('div', null, '備註：' + e.note) : null
                 ]),
                 actions(e)
             ]);
